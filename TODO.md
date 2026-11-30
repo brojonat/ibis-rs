@@ -68,18 +68,23 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] `test_string_methods_accents_and_emoji[find_in_set_w_comma]`: Ibis's docstring says an item with a comma is never found; DuckDB (and ibis-rs, which compares) finds it
   - [ ] `translate` and `levenshtein` on MySQL and Polars; `split` by a delimiter that is not a literal on Spark and Polars; a pattern per row for `re_split` on ClickHouse and Polars
   - [ ] ibis-clickhouse: `SUBSTRING` (so `substr`, `capitalize`, `left`) counts bytes; `substringUTF8` counts characters
+  - [ ] Revisit `test_empty_array_string_join`: it is a hand-written procedure (`crates/ibis-conformance/src/strings.rs`) that asserts NULL, as the Ibis test does, and ibis-rs wraps `ARRAY_TO_STRING` in a `CASE WHEN LEN(x) = 0 THEN NULL` on DuckDB to give it. But DuckDB 2 itself answers `''`, so here ibis-rs differs from what Python Ibis 12 returns on DuckDB 2.0.1 (where the Ibis test, which asserts NULL, presumably fails). Decide which is right when Ibis settles it (follow upstream's fix or mark), and whether the other engines should say NULL or `''`
   - [ ] `join` on SQLite before 3.44 (no `CONCAT_WS`); `strip` takes off Unicode whitespace on Polars and the six ASCII characters elsewhere
-- [ ] test_generic (49 ids left of 233 applicable)
+- [ ] test_generic (10 ids left of 230 applicable)
   - [x] Literals of NULL and booleans, `identical_to`, a window in `filter`, `try_cast`, `typeof_`, `hash`, `hexdigest`, casts of arrays and structs, and the plain select, sort and union tests (34 ids)
   - [x] Table slices with negative bounds (`Table::slice`: 13 ids), `sample` by row (3), `order_by([random()])` (1)
   - [ ] `sample` by block and with a seed (`test_sample[*-block]`, `test_sample_with_seed`: 3 ids). A seed needs a repeatable draw per engine (`TABLESAMPLE ... REPEATABLE`, a seeded `RAND`)
-  - [ ] `Table::slice` from the end reads the whole table to number it; a limit that is an expression (`LIMIT (SELECT COUNT(*) - 3 ...)`) would not, on the engines that take one
-  - [ ] `distinct(on=..., keep=...)` (7 ids; six read Ibis's `diamonds` table, which is not among the fixtures), `pivot_longer`/`pivot_wider` (6)
-  - [ ] `info` and `describe` (7 ids)
-  - [ ] `ibis.memtable` (19 ids; with test_client slice 4), `test_named_literal` (a table from a value, with no table under it)
+  - [ ] Revisit `Table::slice` from the end (`t[-3:]`): it numbers and counts every row with window functions (`ROW_NUMBER`, `COUNT(*) OVER ()`), a full table scan, and a sort where the table has an order. Ibis compiles a limit that is an expression (`LIMIT (SELECT COUNT(*) - 3 ...)`), which only counts, but most engines refuse it (so Ibis marks those backends as failing). Options: the computed limit on the engines that take one (DuckDB, and check Postgres, ClickHouse), keeping the window form elsewhere; or two statements (count, then a plain `LIMIT`/`OFFSET`) run by the backend; or refuse where neither is cheap
+  - [x] `ibis.memtable` (`memtable`, `Table::in_memory`, `Table::from_rows`: 14 ids, and 13 of test_client, 2 of test_join), `distinct(on=, keep=)` (`Table::distinct_on`: 7), `pivot_longer`/`pivot_wider` (6), `info`/`describe` (7), the two error tests
+  - [ ] A memtable is loaded again by every query that reads it (a temporary table made and dropped). Ibis loads it once per connection and drops it when Python collects it; ibis-rs has no such moment. Options: a handle the caller holds (`con.register(&memtable)` returning a guard that drops the table), or small memtables compiled into the query (`SELECT ... UNION ALL SELECT ...`), which would also need no right to create tables
+  - [ ] `info`, `describe` and `pivot_longer` read the table once per column (a union of one query per column; Ibis does the same for `info` and `describe`). One aggregate with every statistic, then one row per column picked out of it (a join with the column names, or a common table expression), would read it once
+  - [ ] Spark runs out of memory planning a union of 129 queries on the test server (1.5 GB heap), and the Thrift server dies of it: `test_table_info_large` and `test_table_describe_large` do not ask Spark. A hand-written `UNION ALL` of that many fails the same way, so the fix is the one above (fewer queries), or more memory
+  - [ ] `pivot_wider` takes the names of the new columns (Ibis queries for them while building); Ibis's `names_prefix`, `names_sep`, `values_fill` and several `values_from` columns are not ported. `pivot_longer`'s `names_pattern`, `names_transform` and `values_transform` neither
+  - [ ] `distinct_on` on MySQL and Impala (no `first`/`last` aggregate: a `ROW_NUMBER` per group would do, given an order)
+  - [ ] `test_named_literal` (a table from a value, with no table under it: `SELECT 1 AS one`), `test_memtable_construct_from_polars` (2 ids: a memtable from a Polars `DataFrame`, for ibis-polars)
   - [ ] `hashbytes` (binary digests; no golden, DuckDB has none in Ibis), `hexdigest` and `hashbytes` with another algorithm than SHA-256, and on SQLite and Polars (needs a SHA-256 in Rust: a dependency)
   - [ ] `try_cast` on Postgres, MySQL and SQLite (a test of the text before the cast would do for numbers)
-  - [ ] The error tests (`test_table_fill_null_invalid`, `test_drop_null_invalid`), `test_column_fill_null[nan_col]` (SQLite only), `test_literal_na[time]`, `test_interactive` (to mark not applicable)
+  - [ ] `test_column_fill_null[nan_col]` (SQLite only), `test_literal_na[time]`, `test_try_cast[2023-01-01 00:00:00-int-1672531200]`
 - [x] test_param: all 21 ids. `param(dtype)` and `Table::bind`
   - [ ] An expression with a parameter left unbound compiles to SQL that names it (`_param_3`), and the engine reports an unknown column: the compiler should say which parameter has no value
   - [ ] `Backend::execute_with(table, values)` as a shorthand for `execute(&table.bind(values)?)`; a statement prepared once and run with several values
@@ -94,7 +99,8 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] `upsert` where there is no `MERGE`: MySQL (`INSERT ... ON DUPLICATE KEY UPDATE`) and SQLite (`ON CONFLICT DO UPDATE`) have their own forms, both needing a unique index on the column; Ibis does not use them either
   - [ ] ClickHouse temporary tables: need a `session_id` on every request, and a session takes one request at a time
   - [ ] Slice 3: catalogs and databases (`list_catalogs`, `list_databases`, `create_database`, tables addressed by database)
-  - [ ] Slice 4: `ibis.memtable` (a relation holding its data; backends register it on execute), test_in_memory_table and friends
+  - [x] Slice 4: `ibis.memtable`: test_in_memory_table (5), the filter, aggregate and self-join of one, test_insert_from_memtable, test_create_table_in_memory from Arrow batches and from a memtable (4). 25 of test_client's 78 applicable ids are still missing
+  - [ ] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `Polars::register` takes a `DataFrame`; the other backends would need it as Arrow
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test
   - [ ] Still to decide: `test_from_connection` (wrapping a driver connection: `Postgres::new(client)` exists), `test_json_to_pyarrow` (needs a JSON type), `test_schema_with_caching`, `test_close_connection`, `test_connect_url`
 - [x] test_dot_sql: `Table::alias`, `Backend::sql_over` (Ibis `t.sql`), `Table::as_scalar`. 15 ids ported as procedures (`crates/ibis-conformance/src/dot_sql.rs`), passing on all nine backends; 45 ids not applicable (sqlglot transpiling between dialects, a repr test)
@@ -102,7 +108,7 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
   - [ ] `con.sql(query, schema)` on the `Backend` trait for an explicit schema (today: `Table::sql(query, schema)` directly)
 - [ ] TPC-DS (100 ids): Ibis's queries, like TPC-H
-- [ ] `distinct(on=..., keep=...)`, `GroupedTable.order_by().mutate()`, negative slices
+- [ ] `GroupedTable.order_by().mutate()`
 - [ ] Timestamp scale in `DataType` (the schema check normalizes `timestamp(6)` away today)
 - [ ] SQLite `least`/`greatest`: scalar MIN/MAX return NULL if any argument is NULL; Ibis skips NULLs
 - [ ] Float literals are read as DECIMAL by DuckDB and NUMERIC by Postgres; emit typed literals

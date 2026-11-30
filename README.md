@@ -14,25 +14,25 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,333 of 1,719
+test, whether it is ported, and how each backend does on it: 1,384 of 1,711
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
-Status: pre-alpha. Nine backends, 1,336 ported Ibis tests (1,203 expression
-cases with a result from Python Ibis, 133 tests that are procedures: the
-connection API, SQL as text, reductions whose answer is the engine's to
-choose, random numbers, hashes) and Ibis's 22 TPC-H queries:
+Status: pre-alpha. Nine backends, 1,387 ported Ibis tests (1,203 expression
+cases with a result from Python Ibis, 184 tests that are procedures: the
+connection API, tables held in memory, SQL as text, reductions whose answer is
+the engine's to choose, random numbers, hashes) and Ibis's 22 TPC-H queries:
 
-| backend | Ibis tests (1,336) | TPC-H (22) |
+| backend | Ibis tests (1,387) | TPC-H (22) |
 |---|---|---|
-| DuckDB | 1,334 (2 expected failures, as in Ibis: no sample correlation) | 22 |
-| Polars (default) | 1,302 (34 expected failures, as in Ibis: no `random()` (so no `sample`), `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,306 (30 expected failures: a timestamp cannot be tried as a number, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile, no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,297 (39 expected failures, as in Ibis: no `try_cast`, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,283 (53 expected failures: a timestamp cannot be tried as a number, no temporary tables, `MERGE` or `NOT NULL` columns, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,242 (94 expected failures, as in Ibis: a timestamp tried as a number is its seconds, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 922 (414 expected failures: no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile, kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 903 (433 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last`, `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 883 (453 expected failures: no `try_cast` or `typeof`, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last`, `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| DuckDB | 1,385 (2 expected failures, as in Ibis: no sample correlation) | 22 |
+| Polars (default) | 1,353 (34 expected failures, as in Ibis: no `random()` (so no `sample`), `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
+| Trino | 1,352 (35 expected failures: a timestamp cannot be tried as a number, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
+| Postgres | 1,348 (39 expected failures, as in Ibis: no `try_cast`, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
+| Spark SQL | 1,330 (57 expected failures: a timestamp cannot be tried as a number, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
+| ClickHouse | 1,290 (97 expected failures, as in Ibis: a timestamp tried as a number is its seconds, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
+| SQLite | 969 (418 expected failures: no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
+| Impala | 942 (445 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
+| MySQL | 922 (465 expected failures: no `try_cast` or `typeof`, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
 
 Output column names and types match Ibis's on all 1,203 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
@@ -133,6 +133,57 @@ with them:
   reads every expression in `table` that was named with `alias`, as a table
   of that name (a common table expression on SQL backends). An alias is
   visible only to SQL run over an expression that contains it.
+
+### Tables in memory
+
+A table can also hold its rows (Ibis `ibis.memtable`). It belongs to no
+connection; the one that runs a query on it loads it for that query:
+
+```rust
+let batches: Vec<RecordBatch> = other_con.execute(&report)?;           // Arrow data from anywhere
+let held = memtable(batches)?;                                          // its names and types
+let typed = Table::in_memory(schema, more_batches)?;                    // a schema: renames by position, casts
+let small = Table::from_rows(&["id", "tag"], &[vec![1.into(), "a".into()], vec![2.into(), Value::Null]])?;
+
+let joined = con.table("events")?.inner_join(&small, ["id"])?;         // with a table of the engine
+con.execute(&joined)?;
+con.insert_from("tags", &small, false)?;                                // or as the data of an insert
+```
+
+- On a SQL backend a memtable becomes a table of a new name for the length of
+  the query (`Table::staged`, `ibis_sql::ddl::with_memtables`), dropped again
+  whether the query fails or not: a temporary table where the engine has
+  them, a plain one on Trino, Spark, Impala and ClickHouse, and on MySQL when
+  the query reads the memtable twice (it cannot reopen a temporary table).
+  Each run loads it again: data that many queries read belongs in
+  `create_table`. Polars reads the Arrow data where it is.
+- Ibis keeps a memtable registered on the connection until Python collects
+  it. ibis-rs has no such moment, so nothing outlives the query, and a view
+  over a memtable is refused (`create_table_from` makes a table of it).
+- `Table::from_rows` reads integers as int64 and gives a column the type its
+  values have in common; with no names the columns are `col0`, `col1`, ...
+
+### Reshaping and summaries
+
+```rust
+t.distinct_on(&["cut"], Keep::First)?;                  // one row per cut; Keep::Last, or Keep::None: only cuts with one row
+t.pivot_longer(&["x", "y", "z"], "pos", "xyz")?;        // three columns stacked into a name and a value
+t.pivot_wider(&["color"], "cut", ["Fair", "Good"], col("carat").mean())?;  // a column per name
+t.info()?;                                              // a row per column: type, NULLs, position
+t.describe()?;                                          // a row per column: count, distinct, mean, quartiles, mode
+```
+
+- `distinct_on` is an aggregate by the `on` columns that takes the engine's
+  `first` or `last` of every other column: not on MySQL or Impala, which have
+  neither.
+- `pivot_wider` takes the names of the new columns. Ibis finds them with a
+  query while it builds the expression; building an ibis-rs expression never
+  runs one, so `t.select(["cut"])?.distinct()` is yours to run first.
+- `pivot_longer`, `info` and `describe` are unions of one query per column,
+  so the table is read once for each (as Ibis reads it for `info` and
+  `describe`; its `pivot_longer` unnests an array instead, where the engine
+  has arrays). `describe` needs `quantile` for numbers and `mode` for strings,
+  which not every engine has.
 
 ### Arrays, structs and maps
 

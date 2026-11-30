@@ -1023,3 +1023,54 @@ Other things from the same batch:
   `Expr::bind` only replaces the names it is given, so lambdas are untouched.
 - A value is cast to the parameter's type on binding: Ibis takes
   `"2009-03-01"` for a date parameter and a date for a timestamp one.
+
+## Tables in memory
+
+- Ibis registers a memtable on the connection the first time a query reads
+  it and drops it when Python garbage-collects the memtable. Rust has no such
+  moment a backend could hook: the table expression does not know the
+  backends it was run on. ibis-rs loads a memtable for one query and drops it
+  after. `test_memtable_cleanup` asserts Ibis's lifetime (the table *is*
+  listed after a query), so it is marked not applicable, not ported with the
+  assertion turned around.
+- The loaded table gets a new name per run (`Table::staged`), not the
+  memtable's own. With one name, two threads running queries on the same
+  memtable would create and drop each other's table. The rewrite keeps every
+  relation's id, as `Rel::bind` does; both are now `Rel::rebuild`.
+- A bound column in a join condition (`t.col("x")`) holds an `Arc` of the
+  relation it names. After the rewrite it still points at the in-memory
+  relation, and that is fine: compilers resolve it by id. Do not test "no
+  memtable left in the tree" by printing the tree.
+- MySQL cannot read a temporary table twice in one query ("Can't reopen
+  table"): a self-join or a union of a memtable with itself. Such a memtable
+  becomes a plain table there (`Dialect::temporary_read_twice`,
+  `Staged::reads`).
+- Reusing each backend's `create_table` loader was the cheap way in: it
+  already carries every type, nested ones included. Compiling the rows into
+  the query as literals would need each type's literal in each dialect.
+
+## A union of many queries
+
+- `info` and `describe` are a union of one query per column, and Ibis tests
+  them on 129 columns. Folding 129 tables with `union` nests the SQL 128
+  subqueries deep. The compiler now writes a union of unions of the same kind
+  as one flat union, and `Table::stacked` pairs the parts off so the tree is
+  seven deep. Flat SQL fixed ClickHouse (`TOO_MANY_QUERY_PLAN_OPTIMIZATIONS`).
+- Spark 4.3 with a 1.5 GB driver runs out of heap *planning* a union of 129
+  aggregates (in `AliasAwareOutputExpression` and plan canonicalization), for
+  SQL written by hand as well; `spark.sql.adaptive.enabled=false` and
+  `spark.sql.optimizer.expressionProjectionCandidateLimit=1` do not help.
+  The Thrift server does not survive: its port stays open (the health check
+  passes) but every later statement fails until the container is restarted.
+  A case that can do this must not reach Spark at all: an expected failure
+  still runs. The two `_large` cases return `Unsupported` for Spark first.
+- A reduction list cannot hold a NULL placeholder ("metric must be a
+  reduction"), which Ibis's `describe` does (`lit(None)` for the statistics
+  a column has none of). Aggregate the reductions, then add the constants
+  and NULLs in a projection over the one row.
+- `pivot_wider` in Ibis runs a query at build time to find the column names.
+  ibis-rs never runs a query while building, so the names are an argument.
+- Ibis's `test_distinct_on_keep` compares only the number of rows, and with
+  `keep=None` on the diamonds table that number is 0 (every cut and every
+  clarity-cut pair has many rows). The ported test is as weak; the unit of
+  meaning is in `test_distinct_delete_duplicates_entirely`.
