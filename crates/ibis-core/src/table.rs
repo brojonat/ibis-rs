@@ -1009,6 +1009,194 @@ impl Table {
     /// (`a.col("k").eq(b.col("k"))`), or `(left, right)` column-name pairs.
     /// Inner joins emit equal same-named keys once (from the left); other
     /// colliding right-side names get a `_right` suffix, as in Ibis.
+    /// One row for each column of this table: its name, type, whether it
+    /// takes NULLs, how many of its values are NULL and how many are not,
+    /// the fraction that is, and its position (Ibis `t.info()`).
+    pub fn info(&self) -> Result<Table> {
+        use crate::expr::{cases, col, lit, lit_as};
+        let rows = self.schema().fields.iter().enumerate().map(|(pos, f)| {
+            let isna = cases([(col(&f.name).isnull(), lit(1))], Some(lit(0)));
+            let counted = self.select([isna.name("isna")])?.aggregate([
+                col("isna").sum().name("nulls"),
+                (lit(1) - col("isna")).sum().name("non_nulls"),
+                col("isna").mean().name("null_frac"),
+            ])?;
+            counted.select([
+                lit(f.name.as_str()).name("name"),
+                lit(f.dtype.to_string()).name("type"),
+                lit(f.nullable).name("nullable"),
+                col("nulls"),
+                col("non_nulls"),
+                col("null_frac"),
+                lit_as(pos as i64, DataType::Int16).name("pos"),
+            ])
+        });
+        Table::stacked(rows.collect::<Result<_>>()?)?.order_by(["pos"])
+    }
+
+    /// Summary statistics of each numeric, boolean and string column, one
+    /// row per column: the number of rows, of NULLs and of distinct values,
+    /// then for numbers the mean, standard deviation, minimum, quartiles
+    /// (`p25`, `p50`, `p75`) and maximum, for booleans the mean, and for
+    /// strings the mode (Ibis `t.describe()`). Columns of other types are
+    /// left out; `mode` is, when no column is a string, and the numbers
+    /// when all are.
+    pub fn describe(&self) -> Result<Table> {
+        self.describe_quantiles(&[0.25, 0.5, 0.75])
+    }
+
+    /// `describe` with these quantiles in place of the quartiles (Ibis
+    /// `t.describe(quantile=...)`): 0.9 is the column `p90`.
+    pub fn describe_quantiles(&self, quantiles: &[f64]) -> Result<Table> {
+        use crate::expr::{col, lit, lit_as, null};
+        let mut quantiles = quantiles.to_vec();
+        quantiles.sort_by(f64::total_cmp);
+        let percent = |q: f64| {
+            let text = format!("{:.6}", 100.0 * q);
+            format!("p{}", text.trim_end_matches('0').trim_end_matches('.'))
+        };
+        let float = |e: Expr| e.cast(DataType::Float64);
+        let (mut numbers, mut strings, mut rows) = (false, false, vec![]);
+        for (pos, f) in self.schema().fields.iter().enumerate() {
+            let column = || col(&f.name);
+            // a statistic the column has none of is NULL: no reduction, so
+            // it joins the row after the aggregate
+            let (mut mode, mut mean, mut std, mut min, mut max) = (None, None, None, None, None);
+            let mut tiles: Vec<Option<Expr>> = vec![None; quantiles.len()];
+            if f.dtype.is_numeric() {
+                numbers = true;
+                (mean, std) = (Some(float(column().mean())), Some(float(column().std())));
+                (min, max) = (Some(float(column().min())), Some(float(column().max())));
+                tiles = quantiles.iter().map(|q| Some(float(column().quantile(*q)))).collect();
+            } else if f.dtype == DataType::String {
+                strings = true;
+                mode = Some(column().mode());
+            } else if f.dtype == DataType::Boolean {
+                numbers = true;
+                mean = Some(float(column().mean()));
+            } else {
+                continue;
+            }
+            let mut stats: Vec<(String, DataType, Option<Expr>)> = vec![
+                ("count".into(), DataType::Int64, Some(column().isnull().count())),
+                ("nulls".into(), DataType::Int64, Some(column().isnull().sum())),
+                ("unique".into(), DataType::Int64, Some(column().nunique())),
+                ("mode".into(), DataType::String, mode),
+                ("mean".into(), DataType::Float64, mean),
+                ("std".into(), DataType::Float64, std),
+                ("min".into(), DataType::Float64, min),
+            ];
+            stats.extend(tiles.into_iter().zip(&quantiles).map(|(tile, q)| (percent(*q), DataType::Float64, tile)));
+            stats.push(("max".into(), DataType::Float64, max));
+            let reduced = stats.iter().filter_map(|(name, _, stat)| stat.clone().map(|e| e.name(name)));
+            let mut described = vec![
+                lit(f.name.as_str()).name("name"),
+                lit_as(pos as i64, DataType::Int16).name("pos"),
+                lit(f.dtype.to_string()).name("type"),
+            ];
+            described.extend(stats.iter().map(|(name, t, stat)| match stat {
+                Some(_) => col(name).cast(t.clone()).name(name),
+                None => null(t.clone()).name(name),
+            }));
+            rows.push(self.aggregate(reduced.collect::<Vec<_>>())?.select(described)?);
+        }
+        if rows.is_empty() {
+            return invalid(format!("describe: no numeric, boolean or string column in {}", self.schema()));
+        }
+        let t = Table::stacked(rows)?;
+        match (numbers, strings) {
+            (true, false) => t.drop(&["mode"]),
+            (false, true) => {
+                let floats: Vec<String> =
+                    t.schema().fields.iter().filter(|f| f.dtype == DataType::Float64).map(|f| f.name.clone()).collect();
+                t.drop(&floats.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+            _ => Ok(t),
+        }
+    }
+
+    /// The rows of all of `parts`, which have the same columns (`UNION
+    /// ALL`), paired off so that a hundred parts nest seven deep and not a
+    /// hundred.
+    fn stacked(mut parts: Vec<Table>) -> Result<Table> {
+        while parts.len() > 1 {
+            let mut next = Vec::with_capacity(parts.len().div_ceil(2));
+            for pair in parts.chunks(2) {
+                next.push(match pair {
+                    [a, b] => a.union(b, false)?,
+                    _ => pair[0].clone(),
+                });
+            }
+            parts = next;
+        }
+        parts.pop().map_or_else(|| invalid("no tables to stack"), Ok)
+    }
+
+    /// The columns `cols` stacked into two: the name of the column a value
+    /// came from, and the value (Ibis `t.pivot_longer(cols, names_to=...,
+    /// values_to=...)`). Each row becomes one row per column of `cols`; the
+    /// values take the type the columns have in common.
+    ///
+    /// It is a union of one query per column, so the table is read that
+    /// many times.
+    pub fn pivot_longer(&self, cols: &[&str], names_to: &str, values_to: &str) -> Result<Table> {
+        let (Some(first), schema) = (cols.first(), self.schema()) else {
+            return invalid("pivot_longer: no columns to pivot");
+        };
+        let mut common = DataType::Null;
+        for c in cols {
+            let Some(field) = schema.field(c) else {
+                return invalid(format!("pivot_longer: no column {c:?} in {schema}"));
+            };
+            common = DataType::unify(&common, &field.dtype)
+                .or_else(|_| invalid(format!("pivot_longer: {first} and {c} have no type in common")))?;
+        }
+        let kept: Vec<&str> = schema.names().filter(|n| !cols.contains(n)).collect();
+        let piece = |c: &str| {
+            let mut exprs: Vec<Expr> = kept.iter().map(|n| crate::expr::col(n)).collect();
+            exprs.push(crate::expr::lit(c).name(names_to));
+            exprs.push(crate::expr::col(c).cast(common.clone()).name(values_to));
+            self.select(exprs)
+        };
+        Table::stacked(cols.iter().map(|c| piece(c)).collect::<Result<_>>()?)
+    }
+
+    /// One row for each combination of values of `id_cols`, and one column
+    /// for each of `names`: `values`, a reduction, over the rows where
+    /// `names_from` is that name (Ibis `t.pivot_wider(id_cols=...,
+    /// names_from=..., values_from=..., values_agg=...)`). With no
+    /// `id_cols` the result is one row.
+    ///
+    /// The names are given, not read: building an expression never runs a
+    /// query. `t.select([names_from]).distinct()` finds them.
+    pub fn pivot_wider(
+        &self,
+        id_cols: &[&str],
+        names_from: &str,
+        names: impl IntoIterator<Item = impl Into<Value>>,
+        values: Expr,
+    ) -> Result<Table> {
+        if !matches!(values, Expr::Agg { filter: None, .. }) {
+            return invalid(format!("pivot_wider: the values are one reduction, like col(\"x\").sum(); got {values}"));
+        }
+        let wide = names.into_iter().map(|name| {
+            let name: Value = name.into();
+            let label = match &name {
+                Value::String(s) => s.clone(),
+                Value::Int(i) => i.to_string(),
+                Value::Float(f) => f.to_string(),
+                Value::Bool(b) => b.to_string(),
+                other => return invalid(format!("pivot_wider: {other:?} cannot name a column")),
+            };
+            Ok(values.clone().filter_where(crate::expr::col(names_from).eq(crate::expr::lit(name))).name(&label))
+        });
+        let wide = wide.collect::<Result<Vec<Expr>>>()?;
+        if wide.is_empty() {
+            return invalid("pivot_wider: no names, so no columns");
+        }
+        self.group_by(id_cols.iter().copied()).agg(wide)
+    }
+
     pub fn join(
         &self,
         right: &Table,

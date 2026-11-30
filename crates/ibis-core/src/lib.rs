@@ -393,6 +393,27 @@ mod tests {
     }
 
     #[test]
+    fn pivots_are_built_from_unions_and_filtered_reductions() {
+        let t = alltypes();
+        let long = t.pivot_longer(&["id", "double_col"], "which", "value").unwrap();
+        assert_eq!(
+            long.schema().to_string(),
+            "int_col: int32, string_col: string, timestamp_col: timestamp, which: string, value: float64"
+        );
+        assert!(t.pivot_longer(&["id", "string_col"], "which", "value").is_err());
+        assert!(t.pivot_longer(&["nope"], "which", "value").is_err());
+        assert!(t.pivot_longer(&[], "which", "value").is_err());
+
+        let wide = t.pivot_wider(&["int_col"], "string_col", ["a", "b"], col("double_col").sum()).unwrap();
+        assert_eq!(wide.schema().to_string(), "int_col: int32, a: float64, b: float64");
+        let one_row = t.pivot_wider(&[], "id", [1, 2], col("id").count()).unwrap();
+        assert_eq!(one_row.schema().to_string(), "1: int64, 2: int64");
+        // the values are a reduction, and there is at least one name
+        assert!(t.pivot_wider(&[], "string_col", ["a"], col("double_col")).is_err());
+        assert!(t.pivot_wider(&[], "string_col", Vec::<&str>::new(), col("double_col").sum()).is_err());
+    }
+
+    #[test]
     fn epochs_and_deltas_have_ibis_types() {
         use IntervalUnit::*;
         let t = alltypes();

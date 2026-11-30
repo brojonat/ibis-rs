@@ -155,6 +155,194 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         check(got == c1[..3], || format!("want 1, 2 and 3, got {got:?}"))
     }));
 
+    // Pivots. `pivot_longer` stacks x, y and z of the diamonds: three rows
+    // for each. (Ibis unnests an array of structs, which SQLite, MySQL and
+    // Impala have not got; ibis-rs unions, so it runs on all nine.)
+    v.push(test("test_pivot_longer", |b, target| {
+        let diamonds = &target.fx.diamonds;
+        let long = diamonds.pivot_longer(&["x", "y", "z"], "pos", "xyz")?;
+        let names: Vec<&str> = long.schema().names().collect();
+        let want = ["carat", "cut", "color", "clarity", "depth", "table", "price", "pos", "xyz"];
+        check(names == want, || format!("want the columns {want:?}, got {names:?}"))?;
+        let counted = |t: &Table| rows(b, &t.aggregate([count().name("n")])?);
+        let (stacked, before) = (counted(&long)?, counted(diamonds)?);
+        let tripled = matches!((&stacked[0][0], &before[0][0]), (Value::Int(n), Value::Int(m)) if *n == 3 * m);
+        check(tripled, || format!("want three rows for each of {before:?}, got {stacked:?}"))
+    }));
+    // `pivot_wider` takes the names of the new columns: Ibis runs a query
+    // for them while it builds the expression, and here the test does.
+    v.push(test("test_pivot_wider", |b, target| {
+        let diamonds = &target.fx.diamonds;
+        let strings = |t: Table| -> Result<Vec<String>> {
+            Ok(rows(b, &t)?
+                .into_iter()
+                .filter_map(|r| if let Value::String(s) = &r[0] { Some(s.clone()) } else { None })
+                .collect())
+        };
+        let cuts = strings(diamonds.select(["cut"])?.distinct().order_by(["cut"])?)?;
+        let mean = diamonds.group_by(["cut", "color"]).agg([col("carat").mean().name("carat")])?;
+        let wide = mean.pivot_wider(&["color"], "cut", cuts.clone(), col("carat").mean())?;
+        let names: Vec<String> = wide.schema().names().map(String::from).collect();
+        let want = [vec!["color".to_string()], cuts].concat();
+        check(names == want, || format!("want the columns {want:?}, got {names:?}"))?;
+        let (got, colors) = (rows(b, &wide)?.len(), strings(diamonds.select(["color"])?.distinct())?.len());
+        check(got == colors, || format!("want a row for each of {colors} colors, got {got}"))
+    }));
+    // With no id columns the result is one row. (The pytest ids are three
+    // spellings of "no columns" in Python: `s.none()`, `[]`, `s.cols()`.)
+    for id in ["none", "empty", "cols"] {
+        v.push(test(&format!("test_pivot_wider_empty_id_columns[{id}]"), |b, _| {
+            let actual = [0, 1, 1, 0, 0, 1, 0, 0, 0, 1];
+            let prediction = [1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
+            let data: Vec<Vec<Value>> =
+                (0..10).map(|i| vec![Value::Int(i as i64), Value::Int(actual[i]), Value::Int(prediction[i])]).collect();
+            let t = Table::from_rows(&["id", "actual", "prediction"], &data)?;
+            let is = |a: i64, p: i64| col("actual").eq(lit(a)).and(col("prediction").eq(lit(p)));
+            let outcome = ibis_core::prelude::cases(
+                [(is(0, 0), lit("TN")), (is(0, 1), lit("FP")), (is(1, 0), lit("FN")), (is(1, 1), lit("TP"))],
+                None,
+            );
+            let wide = t.mutate([outcome.name("outcome")])?.pivot_wider(
+                &[],
+                "outcome",
+                ["FN", "FP", "TN", "TP"],
+                col("outcome").count(),
+            )?;
+            let names: Vec<&str> = wide.schema().names().collect();
+            check(names == ["FN", "FP", "TN", "TP"], || format!("the columns are {names:?}"))?;
+            let got = rows(b, &wide)?;
+            let want = [[3, 2, 4, 1].map(Value::Int)];
+            check(got == want, || format!("want {want:?}, got {got:?}"))
+        }));
+    }
+    // no aggregate that takes any one value (as in Ibis)
+    v.push(
+        test("test_simple_pivot_wider", |b, _| {
+            let t = Table::from_rows(
+                &["outcome", "counted"],
+                &[vec!["yes".into(), 3.into()], vec!["no".into(), 4.into()]],
+            )?;
+            let wide = t.pivot_wider(&[], "outcome", ["no", "yes"], col("counted").arbitrary())?;
+            let got = rows(b, &wide)?;
+            check(got == [[Value::Int(4), Value::Int(3)]], || format!("want no: 4 and yes: 3, got {got:?}"))
+        })
+        .notimpl(&["mysql", "impala"]),
+    );
+
+    // A table about a table: a row for each column.
+    let strings_of = |got: &[Vec<Value>], i: usize| -> Vec<String> {
+        got.iter().filter_map(|r| if let Value::String(s) = &r[i] { Some(s.clone()) } else { None }).collect()
+    };
+    let wide = || -> Result<(Vec<String>, Table)> {
+        let names: Vec<String> = (0..129).map(|i| format!("col_{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let t = Table::from_rows(&refs, &[vec![Value::Int(0); 129], vec![Value::Int(1); 129]])?;
+        Ok((names, t))
+    };
+    // Spark plans a union of 129 queries in more memory than the test
+    // server's heap of 1.5 GB (so does a plain `UNION ALL` of that many
+    // written by hand), and the server dies of it: Spark is not asked.
+    let too_wide_for = |b: &dyn Backend| match b.name() {
+        "spark" => Err(Error::Unsupported { backend: "spark".into(), op: "a union of 129 queries".into() }),
+        _ => Ok(()),
+    };
+    v.push(test("test_table_info", move |b, target| {
+        let t = &target.fx.alltypes;
+        let info = t.info()?;
+        let columns: Vec<&str> = info.schema().names().collect();
+        let want = ["name", "type", "nullable", "nulls", "non_nulls", "null_frac", "pos"];
+        check(columns == want, || format!("want the columns {want:?}, got {columns:?}"))?;
+        let names = strings_of(&rows(b, &info)?, 0);
+        check(t.schema().names().eq(names.iter().map(String::as_str)), || format!("the rows are of {names:?}"))
+    }));
+    // more columns than an int8 position counts
+    v.push(
+        test("test_table_info_large", move |b, _| {
+            too_wide_for(b)?;
+            let (names, t) = wide()?;
+            let info = t.info()?;
+            let pos = info.schema().field("pos").map(|f| f.dtype.clone());
+            check(pos == Some(DataType::Int16), || format!("pos is {pos:?}"))?;
+            let got = strings_of(&rows(b, &info)?, 0);
+            check(got == names, || format!("want col_0 to col_128 in order, got {got:?}"))
+        })
+        .notimpl(&["spark"]),
+    );
+    let stats = ["mean", "std", "min", "p25", "p50", "p75", "max"];
+    let head = ["name", "pos", "type", "count", "nulls", "unique"];
+    for (id, numeric, string) in [("all_cols", true, true), ("numeric_col", true, false), ("string_col", false, true)] {
+        // no quantile on SQLite, MySQL, Trino and Impala; no mode on MySQL,
+        // ClickHouse, Trino, Spark and Impala (as in Ibis)
+        let missing: &[&str] = match (numeric, string) {
+            (true, true) => &["sqlite", "mysql", "clickhouse", "trino", "spark", "impala"],
+            (true, false) => &["sqlite", "mysql", "trino", "impala"],
+            _ => &["mysql", "clickhouse", "trino", "spark", "impala"],
+        };
+        let run = move |b: &dyn Backend, target: &Target| {
+            let t = &target.fx.alltypes;
+            let of_type: Vec<&str> = t
+                .schema()
+                .fields
+                .iter()
+                .filter(|f| {
+                    (numeric && string) || (numeric && f.dtype.is_numeric()) || (string && f.dtype == DataType::String)
+                })
+                .map(|f| f.name.as_str())
+                .collect();
+            let some = t.select(of_type.clone())?;
+            let described = some.describe()?;
+            let mut want: Vec<&str> = head.to_vec();
+            want.extend(string.then_some("mode"));
+            want.extend(stats.iter().filter(|_| numeric));
+            want.sort();
+            let mut columns: Vec<&str> = described.schema().names().collect();
+            columns.sort();
+            check(columns == want, || format!("want the columns {want:?}, got {columns:?}"))?;
+            // a row for each column that has statistics: not the timestamp
+            let mut want: Vec<&str> = some
+                .schema()
+                .fields
+                .iter()
+                .filter(|f| f.dtype.is_numeric() || matches!(f.dtype, DataType::String | DataType::Boolean))
+                .map(|f| f.name.as_str())
+                .collect();
+            want.sort();
+            let mut names = strings_of(&rows(b, &described)?, 0);
+            names.sort();
+            check(names == want, || format!("want rows of {want:?}, got {names:?}"))
+        };
+        v.push(test(&format!("test_table_describe[{id}]"), run).notimpl(missing));
+    }
+    // no quantile (as in Ibis); Spark as above
+    v.push(
+        test("test_table_describe_large", move |b, _| {
+            too_wide_for(b)?;
+            let (mut names, t) = wide()?;
+            let described = t.describe()?;
+            let pos = described.schema().field("pos").map(|f| f.dtype.clone());
+            check(pos == Some(DataType::Int16), || format!("pos is {pos:?}"))?;
+            let mut got = strings_of(&rows(b, &described)?, 0);
+            got.sort();
+            names.sort();
+            check(got == names, || format!("want col_0 to col_128, got {got:?}"))
+        })
+        .notimpl(&["sqlite", "mysql", "trino", "impala", "spark"]),
+    );
+    v.push(
+        test("test_table_describe_with_multiple_decimal_columns", |b, _| {
+            let t = Table::from_rows(
+                &["a", "b"],
+                &[vec![1.into(), 4.into()], vec![2.into(), 5.into()], vec![3.into(), 6.into()]],
+            )?;
+            let decimal = |precision| DataType::Decimal { precision, scale: 2 };
+            let t = t.select([col("a").cast(decimal(21)).name("a"), col("b").cast(decimal(20)).name("b")])?;
+            let got = rows(b, &t.describe()?)?.len();
+            check(got == 2, || format!("want a row for each of two columns, got {got}"))
+        })
+        // no quantile; ClickHouse has none of a decimal (as in Ibis)
+        .notimpl(&["sqlite", "mysql", "clickhouse", "trino", "impala"]),
+    );
+
     // Tables that hold their rows (Ibis `ibis.memtable`), from rows of
     // values and from Arrow data.
     v.push(test("test_memtable_bool_column", |b, _| {

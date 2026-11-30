@@ -526,6 +526,31 @@ impl RelCompiler<'_> {
                     (SetKind::Difference, true) => "EXCEPT",
                     (SetKind::Difference, false) => "EXCEPT ALL",
                 };
+                // A union of unions of the same kind is one union of all
+                // their members: a hundred tables stacked (`Table::info`)
+                // are a hundred members side by side, not subqueries a
+                // hundred deep, which engines refuse or run out of memory on.
+                if *kind == SetKind::Union {
+                    fn members<'a>(rel: &'a Rel, distinct: bool, out: &mut Vec<&'a Rel>) {
+                        match &rel.op {
+                            RelOp::SetOp { kind: SetKind::Union, distinct: d, left, right } if *d == distinct => {
+                                members(left, distinct, out);
+                                members(right, distinct, out);
+                            }
+                            _ => out.push(rel),
+                        }
+                    }
+                    let mut all = vec![];
+                    members(r, *distinct, &mut all);
+                    if all.len() > 2 {
+                        let selects = all
+                            .into_iter()
+                            .map(|m| Ok(format!("SELECT * FROM {}", self.source(m, &self.alias())?)))
+                            .collect::<Result<Vec<_>>>()?;
+                        let a = self.alias();
+                        return Ok(Select::aliased(format!("({}) AS {a}", selects.join(&format!(" {kw} "))), a));
+                    }
+                }
                 // `SELECT * FROM (...) AS tN` on each side: SQLite rejects
                 // parenthesized compound members.
                 let l = self.source(left, &self.alias())?;

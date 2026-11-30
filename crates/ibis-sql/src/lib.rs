@@ -165,6 +165,18 @@ mod tests {
     }
 
     #[test]
+    fn a_union_of_unions_is_one_union() {
+        let (a, b) = (t().union(&t(), false).unwrap(), t().union(&t(), false).unwrap());
+        assert_eq!(
+            sql(&a.union(&b, false).unwrap()),
+            r#"SELECT * FROM (SELECT * FROM "t" AS t0 UNION ALL SELECT * FROM "t" AS t1 UNION ALL SELECT * FROM "t" AS t2 UNION ALL SELECT * FROM "t" AS t3) AS t4"#
+        );
+        // a union that drops duplicates inside one that keeps them stays whole
+        let mixed = sql(&a.union(&t().union(&t(), true).unwrap(), false).unwrap());
+        assert!(mixed.contains(r#"(SELECT * FROM "t" AS t3 UNION SELECT * FROM "t" AS t4)"#), "{mixed}");
+    }
+
+    #[test]
     fn intersect_all_numbers_the_duplicates_on_each_side() {
         let q = t().intersect(&t(), false).unwrap();
         assert_eq!(sql(&q), r#"SELECT * FROM (SELECT * FROM "t" AS t0 INTERSECT ALL SELECT * FROM "t" AS t1) AS t2"#);
