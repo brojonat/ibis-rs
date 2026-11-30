@@ -88,6 +88,11 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
 - [x] test_param: all 21 ids. `param(dtype)` and `Table::bind`
   - [ ] An expression with a parameter left unbound compiles to SQL that names it (`_param_3`), and the engine reports an unknown column: the compiler should say which parameter has no value
   - [ ] `Backend::execute_with(table, values)` as a shorthand for `execute(&table.bind(values)?)`; a statement prepared once and run with several values
+- [x] test_window: all but one of the applicable ids. `WindowSpec::range` (a frame over a range of values), `lag`/`lead`/`ntile` over a window with no order (checked up to ordering), a window ordered by a constant, a running sum over a tie, `percent_rank` partitioned by an expression; the six UDF ids are not applicable
+  - [ ] `test_range_expression_bounds`: a range frame whose bounds are intervals over a timestamp order (`range=(-interval(seconds=10), 0)`); `Bound` holds a row count only
+  - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
+- [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
+  - [ ] `test_catalog_consistency` (with test_client slice 3: catalogs)
 - [ ] Rest of test_array: `ibis.range` over timestamps (10 ids; needs an interval type), `test_repr_timestamp_array` (a repr test: not applicable)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)

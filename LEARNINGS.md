@@ -1074,3 +1074,19 @@ Other things from the same batch:
   `keep=None` on the diamonds table that number is 0 (every cut and every
   clarity-cut pair has many rows). The ported test is as weak; the unit of
   meaning is in `test_distinct_delete_duplicates_entirely`.
+
+## Windows whose answer depends on the order of the rows
+
+- Ibis's `unordered-lag`, `unordered-lead` and `unordered-ntile` compare with
+  pandas in file order, and its marks say of the engines that fail "this
+  isn't actually broken: the backend result is equal up to ordering". The
+  ported tests check exactly that: one NULL and every value of the column
+  but one for `lag`/`lead`, the bucket sizes for `ntile`. They pass on all
+  nine backends, where a row-for-row comparison passes on some by luck.
+- Trino takes `ROW_NUMBER() OVER ()` but not `LAG(x) OVER ()`. A constant
+  order (`ORDER BY 1`, not a column position inside `OVER`) satisfies it, as
+  on Spark and Impala: `Dialect::ranking_order`.
+- Polars sorts a window by evaluating the order keys as columns; a literal
+  key is one value, not a column ("lengths don't match"). A constant orders
+  nothing, so ibis-polars drops literal keys from a window's order.
+

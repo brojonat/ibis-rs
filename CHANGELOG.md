@@ -94,6 +94,9 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `Table::info()` and `Table::describe()` / `describe_quantiles(qs)` (Ibis `t.info()`, `t.describe(quantile=...)`): a row of facts or statistics per column.
 - `DataType::widest_ints`.
 - Conformance: 51 more ids as procedures. `test_generic` is at 220 of 230 applicable ids (memtables 14, `distinct(on, keep)` 7, pivots 6, `info`/`describe` 7, the two error tests of `fill_null` and `drop_null`), `test_client` at 53 of 78 (memtables 13), `test_join` gains the two joins with data held in memory. Ibis's `diamonds` table is a fourth fixture. Eight ids are marked not applicable: tables made from pandas frames, PyArrow datasets and readers, geopandas, Python's Arrow C stream protocol, the interactive repr, and `test_memtable_cleanup` (it asserts a memtable stays registered on the connection; ibis-rs's is gone when the query is).
+- `WindowSpec::range(preceding, following)`: a frame over a range of the order key's values (Ibis `ibis.range_window`). SQL backends had the frame in the IR already; Impala and MySQL have no such frame with an offset, and ibis-polars reports it `Unsupported`.
+- `Backend::version()` (Ibis `con.version`): what the engine says its version is (`Dialect::version_query`, `ibis_sql::ddl::version`); on Polars the version of the crate.
+- Conformance: `test_window` gains 7 ids and has one left: the range frame and `percent_rank` partitioned by an expression with goldens, and as procedures (`crates/ibis-conformance/src/frames.rs`) `lag`, `lead` and `ntile` over a window with no order (checked up to ordering, which is what Ibis's own marks say of the engines it fails on), a window ordered by a constant, and a running sum over a tie. `test_api` is ported: 6 ids. Thirteen ids are marked not applicable (windows over Python UDFs; Python attribute access, repr, `unbind`, `get_backend` and `==` on a connection).
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -136,6 +139,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - **Breaking:** `RelOp` has a new variant, `InMemory`; code that matches on it needs an arm. A backend outside this repository that should run memtables calls `ibis_sql::ddl::with_memtables` around its query (or reads `RelOp::InMemory` itself, as ibis-polars does).
 - ibis-sql: a union of unions of the same kind compiles to one flat `a UNION ALL b UNION ALL c` instead of nested subqueries. A hundred stacked queries were a hundred levels deep, which ClickHouse refused ("Too many optimizations applied to query plan").
 - `test_sample_memtable` samples a real memtable of four rows, as the Ibis test does (it sampled a five-row fixture table).
+- ibis-trino: a `lag`, `lead` or ranking function over a window with no order gets a constant one (`ORDER BY 1`); Trino refused `lag` and `lead` without (`MISSING_ORDER_BY`).
+- ibis-polars: a window ordered by a constant (Ibis `order_by=ibis.null()`) is a window with no order; it failed with a length mismatch.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 
