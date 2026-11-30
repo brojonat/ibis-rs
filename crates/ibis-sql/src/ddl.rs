@@ -220,6 +220,17 @@ pub fn sql(c: &dyn SqlClient, over: Option<&Table>, query: &str) -> Result<Table
     }
 }
 
+/// What the engine says its version is.
+pub fn version(c: &dyn SqlClient) -> Result<String> {
+    let schema = Schema::of(&[("version", ibis_core::DataType::String)]);
+    let batches = c.execute(&Table::sql(c.dialect().version_query(), schema))?;
+    let rows = batches.iter().map(ibis_core::convert::batch_to_rows).collect::<Result<Vec<_>>>()?;
+    match rows.into_iter().flatten().next().and_then(|row| row.into_iter().next()) {
+        Some(ibis_core::Value::String(version)) => Ok(version),
+        other => Err(Error::Other(format!("{}: the version query returned {other:?}", c.name()))),
+    }
+}
+
 fn truncate(c: &dyn SqlClient, name: &str) -> Result<()> {
     let d = c.dialect();
     c.statement(&d.truncate_table(&d.quote_ident(name)))
@@ -244,6 +255,9 @@ macro_rules! sql_client_methods {
         }
         fn sql(&self, query: &str) -> ::ibis_core::Result<::ibis_core::Table> {
             $crate::ddl::sql(self, None, query)
+        }
+        fn version(&self) -> ::ibis_core::Result<String> {
+            $crate::ddl::version(self)
         }
         fn sql_over(&self, table: &::ibis_core::Table, query: &str) -> ::ibis_core::Result<::ibis_core::Table> {
             $crate::ddl::sql(self, Some(table), query)

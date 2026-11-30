@@ -208,6 +208,10 @@ pub trait Dialect: Send + Sync {
     fn temporary(&self) -> Option<&'static str> {
         Some("TEMPORARY")
     }
+    /// A query for the engine's version: one row, one column of text.
+    fn version_query(&self) -> &'static str {
+        "SELECT VERSION() AS version"
+    }
     /// Whether one query can read a temporary table twice. (MySQL cannot:
     /// "Can't reopen table".)
     fn temporary_read_twice(&self) -> bool {

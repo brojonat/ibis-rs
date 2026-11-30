@@ -384,6 +384,11 @@ impl Backend for Polars {
         "polars"
     }
 
+    /// The version of the Polars crate this was built with.
+    fn version(&self) -> Result<String> {
+        Ok(polars::VERSION.to_string())
+    }
+
     /// There is no SQL: this is Polars's description of the query plan.
     fn compile(&self, table: &Table) -> Result<String> {
         self.lazy(table)?.describe_plan().map_err(pl_err)

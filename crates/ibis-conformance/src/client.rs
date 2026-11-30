@@ -579,12 +579,62 @@ pub fn all() -> Vec<ClientCase> {
         c.module = "test_join";
         v.push(c);
     }
+    // ibis/backends/tests/test_api.py: what a connection says of itself.
+    let api = |id: &str, run: Run| ClientCase { module: "test_api", id: id.into(), run, notimpl: vec![] };
+    v.push(api(
+        "test_backend_name",
+        Box::new(|b, target| {
+            let (name, asked) = (b.name(), target.fx.backend.as_str());
+            check(name == asked && crate::ALL_BACKENDS.contains(&name), || format!("{asked} calls itself {name:?}"))
+        }),
+    ));
+    v.push(api(
+        "test_version",
+        Box::new(|b, _| {
+            let version = b.version()?;
+            check(version.chars().any(|c| c.is_ascii_digit()), || format!("the version is {version:?}"))
+        }),
+    ));
+    v.push(api(
+        "test_list_tables",
+        Box::new(|b, _| {
+            let tables = b.list_tables()?;
+            check(tables.iter().any(|t| t.eq_ignore_ascii_case("functional_alltypes")), || {
+                format!("functional_alltypes is not among {tables:?}")
+            })
+        }),
+    ));
+    // `con.tables[name]` is `con.table(name)`: a table that is there, an
+    // error for one that is not, and the fixtures in the listing
+    v.push(api(
+        "test_tables_accessor_mapping",
+        Box::new(|b, _| {
+            let columns = b.table("functional_alltypes")?.schema().len();
+            check(columns > 0, || "functional_alltypes has no columns".to_string())?;
+            check(b.table("doesnt_exist").is_err(), || "a table that is not there was found".to_string())?;
+            let tables = b.list_tables()?;
+            check(crate::FIXTURES.iter().all(|f| tables.iter().any(|t| t.eq_ignore_ascii_case(f))), || {
+                format!("the fixtures are not all among {tables:?}")
+            })
+        }),
+    ));
+    // a limit of a limit keeps the smaller
+    for (id, first, second) in [("small_big", 5, 10), ("big_small", 10, 5)] {
+        v.push(api(
+            &format!("test_limit_chain[{id}]"),
+            Box::new(move |b, target| {
+                let got = rows(b, &target.fx.alltypes.limit(first, 0).limit(second, 0))?.len();
+                check(got == 5, || format!("want 5 rows, got {got}"))
+            }),
+        ));
+    }
     v.extend(crate::dot_sql::cases());
     v.extend(crate::reductions::cases());
     v.extend(crate::moments::cases());
     v.extend(crate::random::cases());
     v.extend(crate::strings::cases());
     v.extend(crate::engine::cases());
+    v.extend(crate::frames::cases());
     v
 }
 

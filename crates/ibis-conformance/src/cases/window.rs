@@ -105,6 +105,22 @@ pub fn register(v: &mut Vec<Case>) {
     v.push(val("test_ungrouped_unbounded_window[ordered-lag]", |w| c("float_col").lag(None).over(w), ordered));
     v.push(val("test_ungrouped_unbounded_window[ordered-lead]", |w| c("float_col").lead(None).over(w), ordered));
 
+    // ibis.range_window(preceding=10, following=0, order_by="id", group_by="string_col").
+    // No RANGE frame with an offset on Impala or MySQL (as in Ibis), nor
+    // on Polars
+    v.push(
+        val(
+            "test_grouped_bounded_range_window",
+            |w| c("double_col").sum().over(w),
+            || WindowSpec::new().partition_by(["string_col"]).order_by(["id"]).range(Some(10), Some(0)),
+        )
+        .notimpl(&["impala", "mysql", "polars"]),
+    );
+    v.push(table("test_rank_followed_by_over_call_merge_frames", |t| {
+        let w = WindowSpec::new().partition_by([t.col("int_col").notnull()]);
+        t.select([c("id"), t.col("int_col").percent_rank().over(w).name("val")])
+    }));
+
     v.push(table("test_percent_rank_whole_table_no_order_by", |t| {
         t.mutate([c("id").percent_rank().name("val")])?.select(["id", "val"])
     }));

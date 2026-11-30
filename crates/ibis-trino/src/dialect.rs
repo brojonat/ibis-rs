@@ -30,6 +30,11 @@ impl Dialect for TrinoDialect {
         None
     }
 
+    /// `lag` and `lead` need an `ORDER BY` in their window; a constant is one.
+    fn ranking_order(&self) -> Option<&str> {
+        Some("1")
+    }
+
     /// No unsigned integers: each takes the next wider signed type.
     fn type_name(&self, t: &DataType) -> Result<String> {
         if let Some(name) = nested::type_name(self, t)? {

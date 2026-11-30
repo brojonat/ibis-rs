@@ -31,6 +31,9 @@ impl Dialect for PostgresDialect {
     fn name(&self) -> &str {
         "postgres"
     }
+    fn version_query(&self) -> &'static str {
+        "SELECT current_setting('server_version') AS version"
+    }
     fn merge(&self) -> bool {
         true
     }

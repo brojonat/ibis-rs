@@ -47,6 +47,9 @@ impl Dialect for SqliteDialect {
     fn name(&self) -> &str {
         "sqlite"
     }
+    fn version_query(&self) -> &'static str {
+        "SELECT sqlite_version() AS version"
+    }
 
     /// Declared types: chosen so SQLite's affinity rules store values sensibly
     /// *and* the name round-trips to the Ibis type in `Sqlite::table`.

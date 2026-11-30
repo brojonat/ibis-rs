@@ -46,5 +46,17 @@
   "test_client::test_memtable_cleanup": "Asserts that a memtable stays registered on the connection after a query reads it (until Python garbage-collects it). ibis-rs loads a memtable for one query and drops it again; its own tests check that nothing is left behind.",
   "test_generic::test_memtable_from_geopandas_dataframe": "Makes a memtable from a geopandas frame with a geometry column; ibis-rs has no geospatial types.",
   "test_generic::test_memtable_construct_from_pyarrow_c_stream": "Tests Python's Arrow C stream protocol (an object with `__arrow_c_stream__`). In Rust a memtable is made from record batches, which test_memtable_construct_from_pyarrow covers.",
-  "test_generic::test_interactive": "Tests Ibis's interactive mode: how expressions print in a Python REPL or notebook."
+  "test_generic::test_interactive": "Tests Ibis's interactive mode: how expressions print in a Python REPL or notebook.",
+  "test_window::test_ungrouped_bounded_expanding_window[mean_udf]": "Tests UDFs written as Python functions.",
+  "test_window::test_grouped_unbounded_window[mean_udf]": "Tests UDFs written as Python functions.",
+  "test_window::test_ungrouped_unbounded_window[ordered-mean_udf]": "Tests UDFs written as Python functions.",
+  "test_window::test_ungrouped_unbounded_window[unordered-mean_udf]": "Tests UDFs written as Python functions.",
+  "test_window::test_ungrouped_unbounded_window[ordered-zscore_udf]": "Tests UDFs written as Python functions.",
+  "test_window::test_ungrouped_unbounded_window[unordered-zscore_udf]": "Tests UDFs written as Python functions.",
+  "test_api::test_tables_accessor_getattr": "Tests Python's attribute access, tab completion or repr on `con.tables`. In Rust a table is `con.table(name)`, which test_tables_accessor_mapping covers.",
+  "test_api::test_tables_accessor_tab_completion": "Tests Python's attribute access, tab completion or repr on `con.tables`. In Rust a table is `con.table(name)`, which test_tables_accessor_mapping covers.",
+  "test_api::test_tables_accessor_repr": "Tests Python's attribute access, tab completion or repr on `con.tables`. In Rust a table is `con.table(name)`, which test_tables_accessor_mapping covers.",
+  "test_api::test_unbind": "Tests an expression's link to the connection it came from (`expr.unbind()`, `expr.get_backend()`). An ibis-rs expression holds no connection: it is run on the one it is given to.",
+  "test_api::test_get_backend": "Tests an expression's link to the connection it came from (`expr.unbind()`, `expr.get_backend()`). An ibis-rs expression holds no connection: it is run on the one it is given to.",
+  "test_api::test_backend_equality": "Tests Python's `==` between a connection and other objects."
 }

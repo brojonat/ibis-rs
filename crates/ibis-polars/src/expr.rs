@@ -780,6 +780,9 @@ impl Tx<'_> {
     }
 
     fn window(&self, f: &Expr, spec: &WindowSpec) -> Result<pl::Expr> {
+        // a constant orders nothing (Ibis `order_by=ibis.null()`), and is no column to sort by
+        let ordered = spec.order_by.iter().filter(|k| !matches!(k.expr, Expr::Literal(..))).cloned().collect();
+        let spec = &WindowSpec { order_by: ordered, ..spec.clone() };
         let parts: Vec<pl::Expr> =
             self.args(&spec.partition_by)?.into_iter().enumerate().map(|(i, p)| p.alias(format!("__p{i}"))).collect();
         // Polars orders a window by one direction for all keys

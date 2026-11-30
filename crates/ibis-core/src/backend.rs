@@ -35,6 +35,11 @@ pub trait Backend: Send + Sync {
     /// Short identifier: "duckdb", "sqlite", ...
     fn name(&self) -> &str;
 
+    /// The version of the engine, as it reports it (Ibis `con.version`).
+    fn version(&self) -> Result<String> {
+        Err(Error::Unsupported { backend: self.name().to_string(), op: "version".into() })
+    }
+
     /// The query this backend would run, for inspection (Ibis `to_sql`).
     fn compile(&self, table: &Table) -> Result<String>;
 

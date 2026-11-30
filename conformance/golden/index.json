@@ -7027,6 +7027,24 @@
    "postgres": "same"
   }
  },
+ "test_grouped_bounded_range_window": {
+  "file": "test_window/test_grouped_bounded_range_window.parquet",
+  "kind": "table",
+  "ordered": false,
+  "columns": [
+   "id",
+   "val"
+  ],
+  "dtypes": [
+   "int64",
+   "float64"
+  ],
+  "rows": 7300,
+  "ibis": {
+   "sqlite": "same",
+   "postgres": "same"
+  }
+ },
  "test_grouped_case": {
   "file": "test_aggregation/test_grouped_case.parquet",
   "kind": "tables",
@@ -14804,6 +14822,24 @@
   "rows": 1,
   "ibis": {
    "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_rank_followed_by_over_call_merge_frames": {
+  "file": "test_window/test_rank_followed_by_over_call_merge_frames.parquet",
+  "kind": "table",
+  "ordered": false,
+  "columns": [
+   "id",
+   "val"
+  ],
+  "dtypes": [
+   "int64",
+   "float64"
+  ],
+  "rows": 7300,
+  "ibis": {
+   "sqlite": "same",
    "postgres": "same"
   }
  },

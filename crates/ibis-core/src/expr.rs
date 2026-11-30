@@ -827,6 +827,17 @@ impl WindowSpec {
         });
         self
     }
+    /// RANGE frame over the values of the one `order_by` key, which is a
+    /// number: the rows whose key is within `preceding` below and
+    /// `following` above this row's (Ibis `ibis.range_window`). `None` means
+    /// unbounded.
+    pub fn range(mut self, preceding: Option<u64>, following: Option<u64>) -> Self {
+        self = self.rows(preceding, following);
+        if let Some(frame) = &mut self.frame {
+            frame.rows = false;
+        }
+        self
+    }
 }
 
 // Conversions so APIs can take `"col"`, `3`, `2.5`, `true` directly.

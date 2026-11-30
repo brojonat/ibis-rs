@@ -7,8 +7,9 @@
 Deviations from the Ibis source:
 - the Ibis tests compare only the computed `val` column (indexed by `id`), so
   cases end in `.select("id", "val")` instead of returning the whole frame;
-- not ported: UDF windows, and cases whose result depends on physical row
-  order (lag/lead/ntile over a window with no ORDER BY, cumsum over ties).
+- UDF windows are not applicable. The tests whose result depends on physical
+  row order (lag/lead/ntile over a window with no ORDER BY, cumsum over ties)
+  are procedures on the Rust side (crates/ibis-conformance/src/frames.rs).
 """
 
 from __future__ import annotations
@@ -117,6 +118,20 @@ r.params(
         "ordered-lag": _val(lambda t, win: t.float_col.lag().over(win), lambda t: ibis.window(order_by=[t.id])),
         "ordered-lead": _val(lambda t, win: t.float_col.lead().over(win), lambda t: ibis.window(order_by=[t.id])),
     },
+)
+
+r.add(
+    "test_grouped_bounded_range_window",
+    _val(
+        lambda t, win: t.double_col.sum().over(win),
+        lambda t: ibis.range_window(preceding=10, following=0, order_by="id", group_by="string_col"),
+    ),
+)
+r.add(
+    "test_rank_followed_by_over_call_merge_frames",
+    table(
+        lambda t: t.select("id", val=t.int_col.percent_rank().over(ibis.window(group_by=t.int_col.notnull())))
+    ),
 )
 
 r.add(
