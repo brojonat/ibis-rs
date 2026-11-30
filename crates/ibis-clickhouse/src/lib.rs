@@ -398,14 +398,16 @@ impl Backend for ClickHouse {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let sql = self.compile(table)?;
-        let schema = table.schema();
-        let rows = if schema.fields.iter().any(|f| f.dtype.is_nested()) {
-            self.json_rows(&sql, schema)?
-        } else {
-            self.raw_sql(&sql)?
-        };
-        Ok(vec![rows_to_batch(schema, &rows)?])
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let sql = self.compile(table)?;
+            let schema = table.schema();
+            let rows = if schema.fields.iter().any(|f| f.dtype.is_nested()) {
+                self.json_rows(&sql, schema)?
+            } else {
+                self.raw_sql(&sql)?
+            };
+            Ok(vec![rows_to_batch(schema, &rows)?])
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {

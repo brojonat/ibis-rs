@@ -18,7 +18,7 @@ pub use expr::{
     AggFunc, AggOptions, Analytic, AsTimestamp, BinaryOp, Bound, Expr, Frame, Func, IntoOperand, Lambda, Shift,
     SortKey, UnaryOp, WindowSpec,
 };
-pub use table::{DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, SetKind, Side, Table};
+pub use table::{DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, SetKind, Side, Staged, Table, memtable};
 pub use value::Value;
 
 /// Everything needed to write queries.
@@ -30,7 +30,7 @@ pub mod prelude {
         least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, timestamp,
         timestamp_from_ymdhms, today,
     };
-    pub use crate::table::{How, JoinKind, Table};
+    pub use crate::table::{How, JoinKind, Keep, Table, memtable};
     pub use crate::value::Value;
 }
 
@@ -353,6 +353,43 @@ mod tests {
         assert!(open.bind([(col("id"), lit(1))]).is_err());
         // two parameters are two parameters
         assert_ne!(param(DataType::Int64), param(DataType::Int64));
+    }
+
+    #[test]
+    fn a_memtable_is_staged_under_a_new_name_each_time() {
+        let rows = [vec![Value::Int(1), "a".into()], vec![Value::Int(2), Value::Null]];
+        let t = Table::from_rows(&["x", "y"], &rows).unwrap();
+        assert_eq!(t.schema().to_string(), "x: int64, y: string");
+        // names are made up when there are none, and must be as many as the columns
+        assert_eq!(Table::from_rows(&[], &rows).unwrap().schema().to_string(), "col0: int64, col1: string");
+        assert!(Table::from_rows(&["x"], &rows).is_err());
+        assert!(Table::from_rows(&[], &[vec![Value::Int(1)], vec![]]).is_err());
+        // a schema renames the data's columns by position and casts them
+        let narrow = Schema::of(&[("a", DataType::Int8), ("b", DataType::String)]);
+        let crate::RelOp::InMemory { data, .. } = &t.rel().op else { panic!("not in memory") };
+        let renamed = Table::in_memory(narrow.clone(), data.to_vec()).unwrap();
+        assert_eq!(renamed.schema().to_string(), "a: int8, b: string");
+        assert!(Table::in_memory(Schema::of(&[("a", DataType::Int8)]), data.to_vec()).is_err());
+        assert!(Table::in_memory(narrow, vec![]).is_ok());
+        assert!(memtable(vec![]).is_err());
+
+        // read twice (a self-join) and in a subquery: one table to load
+        let v = t.view();
+        let joined = t.join(&v, [t.col("x").eq(v.col("x"))], JoinKind::Inner).unwrap();
+        let q = alltypes().filter([col("id").isin_col(joined.col("x"))]).unwrap();
+        let (loaded, staged) = q.staged().unwrap();
+        assert_eq!(staged.len(), 1);
+        assert_eq!((staged[0].id, staged[0].data.len(), staged[0].reads), (t.rel().id, 1, 2));
+        // (a bound column in the join's condition still names the memtable: by its id)
+        let tree = format!("{:?}", loaded.rel().op);
+        assert_eq!(tree.matches(&format!("Table {{ name: {:?} }}", staged[0].name)).count(), 2, "{tree}");
+        assert_eq!(loaded.rel().id, q.rel().id);
+        // another name the next time, so two queries at once do not share a table
+        assert_ne!(q.staged().unwrap().1[0].name, staged[0].name);
+        // nothing to load, nothing rebuilt
+        let plain = alltypes().filter([col("id").gt(1)]).unwrap();
+        let (same, none) = plain.staged().unwrap();
+        assert!(none.is_empty() && std::ptr::eq(same.rel(), plain.rel()));
     }
 
     #[test]

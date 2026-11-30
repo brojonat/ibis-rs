@@ -38,6 +38,27 @@ pub trait SqlClient: Backend {
     }
 }
 
+/// Run `run` on `table` with each of its in-memory tables loaded as a table
+/// of the engine for that long: a temporary one where there are such. What
+/// `run` is given reads those tables. They are dropped again whether it
+/// fails or not, and its error is the one reported.
+pub fn with_memtables<T>(c: &dyn SqlClient, table: &Table, run: impl FnOnce(&Table) -> Result<T>) -> Result<T> {
+    let (loaded, staged) = table.staged()?;
+    if staged.is_empty() {
+        return run(table);
+    }
+    let d = c.dialect();
+    let created = staged.iter().try_for_each(|s| {
+        let temp = d.temporary().is_some() && (s.reads == 1 || d.temporary_read_twice());
+        create_table(c, &s.name, &s.schema, s.data.as_slice(), CreateOptions { overwrite: false, temp })
+    });
+    let out = created.and_then(|()| run(&loaded));
+    // every name: a table whose load failed is there too
+    let dropped = staged.iter().map(|s| drop_table(c, &s.name, true)).collect::<Result<Vec<()>>>();
+    let out = out?;
+    dropped.map(|_| out)
+}
+
 /// `CREATE [TEMPORARY] TABLE name (column type [NOT NULL], ...)`.
 pub fn create_table_statement(d: &dyn Dialect, name: &str, schema: &Schema, temp: bool) -> Result<String> {
     let temporary = match (temp, d.temporary()) {
@@ -90,6 +111,12 @@ pub fn rename_table(c: &dyn SqlClient, old: &str, new: &str) -> Result<()> {
 
 /// `CREATE OR REPLACE VIEW` is not everywhere: a replaced view is dropped first.
 pub fn create_view(c: &dyn SqlClient, name: &str, source: &Table, overwrite: bool) -> Result<()> {
+    if !source.staged()?.1.is_empty() {
+        return Err(Error::Invalid(format!(
+            "create_view {name:?}: the query reads an in-memory table, which is loaded for one query only; \
+             create a table from it (`create_table`) and build the view on that"
+        )));
+    }
     let query = compile(c.dialect(), source)?;
     if overwrite {
         drop_view(c, name, true)?;
@@ -124,11 +151,13 @@ pub fn insert_from(c: &dyn SqlClient, name: &str, source: &Table, overwrite: boo
         let column = ibis_core::prelude::col(if by_name { &to.name } else { &from.name });
         column.cast(to.dtype.clone()).name(&to.name)
     });
-    let query = compile(d, &source.select(columns.collect::<Vec<_>>())?)?;
-    if overwrite {
-        truncate(c, name)?;
-    }
-    c.statement(&format!("INSERT INTO {} {query}", d.quote_ident(name)))
+    with_memtables(c, &source.select(columns.collect::<Vec<_>>())?, |shaped| {
+        let query = compile(d, shaped)?;
+        if overwrite {
+            truncate(c, name)?;
+        }
+        c.statement(&format!("INSERT INTO {} {query}", d.quote_ident(name)))
+    })
 }
 
 /// Which column of the table each column of the data goes to: the one of
@@ -161,20 +190,22 @@ pub fn upsert_from(c: &dyn SqlClient, name: &str, source: &Table, on: &str) -> R
         return Err(Error::Invalid(format!("upsert: the data has no column besides {on:?} to write")));
     }
     let shaped = columns.iter().map(|(to, from)| ibis_core::prelude::col(from).cast(to.dtype.clone()).name(&to.name));
-    let query = compile(d, &source.select(shaped.collect::<Vec<_>>())?)?;
     let q = |n: &str| d.quote_ident(n);
     let names: Vec<String> = columns.iter().map(|(to, _)| q(&to.name)).collect();
     let set: Vec<String> = names.iter().filter(|n| **n != q(on)).map(|n| format!("{n} = ibis_source.{n}")).collect();
     let values: Vec<String> = names.iter().map(|n| format!("ibis_source.{n}")).collect();
-    c.statement(&format!(
-        "MERGE INTO {} AS ibis_target USING ({query}) AS ibis_source ON (ibis_target.{on} = ibis_source.{on}) \
-         WHEN MATCHED THEN UPDATE SET {} WHEN NOT MATCHED THEN INSERT ({}) VALUES ({})",
-        q(name),
-        set.join(", "),
-        names.join(", "),
-        values.join(", "),
-        on = q(on),
-    ))
+    with_memtables(c, &source.select(shaped.collect::<Vec<_>>())?, |shaped| {
+        let query = compile(d, shaped)?;
+        c.statement(&format!(
+            "MERGE INTO {} AS ibis_target USING ({query}) AS ibis_source ON (ibis_target.{on} = ibis_source.{on}) \
+             WHEN MATCHED THEN UPDATE SET {} WHEN NOT MATCHED THEN INSERT ({}) VALUES ({})",
+            q(name),
+            set.join(", "),
+            names.join(", "),
+            values.join(", "),
+            on = q(on),
+        ))
+    })
 }
 
 /// A query in the engine's SQL as a table expression; it may read the

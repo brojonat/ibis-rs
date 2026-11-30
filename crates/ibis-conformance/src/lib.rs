@@ -24,7 +24,7 @@ use serde_json::{Value as Json, json};
 
 use crate::cases::{Case, Fx};
 
-pub const FIXTURES: [&str; 3] = ["functional_alltypes", "batting", "awards_players"];
+pub const FIXTURES: [&str; 4] = ["functional_alltypes", "batting", "awards_players", "diamonds"];
 
 /// Paths the runner needs, resolved from the repo root.
 pub struct Paths {
@@ -62,7 +62,7 @@ pub fn read_parquet(path: &Path) -> Result<Vec<RecordBatch>> {
     Ok(reader.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
-/// The fixture tables, as Arrow data: the three Ibis parquet files plus the
+/// The fixture tables, as Arrow data: four of Ibis's parquet files plus the
 /// in-memory tables of conformance/memtables.json.
 pub struct FixtureData {
     tables: Vec<(String, Vec<RecordBatch>)>,
@@ -149,6 +149,7 @@ impl FixtureData {
             alltypes: table("functional_alltypes")?,
             batting: table("batting")?,
             awards_players: table("awards_players")?,
+            diamonds: table("diamonds")?,
             mem: mem.map(|n| Ok((n.clone(), table(n)?))).collect::<Result<_>>()?,
             backend: backend.to_string(),
             skipped: skip.iter().map(|s| s.to_string()).collect(),

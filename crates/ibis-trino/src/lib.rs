@@ -401,8 +401,10 @@ impl Backend for Trino {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let rows = self.run(&self.compile(table)?)?;
-        Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let rows = self.run(&self.compile(table)?)?;
+            Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {

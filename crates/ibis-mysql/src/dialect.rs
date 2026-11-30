@@ -18,6 +18,9 @@ impl Dialect for MySqlDialect {
     fn name(&self) -> &str {
         "mysql"
     }
+    fn temporary_read_twice(&self) -> bool {
+        false
+    }
 
     fn quote_ident(&self, s: &str) -> String {
         format!("`{}`", s.replace('`', "``"))

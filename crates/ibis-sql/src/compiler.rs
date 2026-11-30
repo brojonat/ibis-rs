@@ -312,7 +312,9 @@ impl RelCompiler<'_> {
     /// A relation usable in a FROM clause under `alias`.
     fn source(&self, r: &Rel, alias: &str) -> Result<String> {
         match &r.op {
-            RelOp::Table { name } => return Ok(format!("{} AS {alias}", self.d.quote_ident(name))),
+            RelOp::Table { name } | RelOp::InMemory { name, .. } => {
+                return Ok(format!("{} AS {alias}", self.d.quote_ident(name)));
+            }
             RelOp::Sql { query, views } => return Ok(format!("({}) AS {alias}", self.sql_query(query, views)?)),
             RelOp::View { input } | RelOp::Alias { input, .. } => return self.source(input, alias),
             _ => {}
@@ -323,7 +325,9 @@ impl RelCompiler<'_> {
     fn rel(&self, r: &Rel) -> Result<Select> {
         let q = |s: &str| self.d.quote_ident(s);
         match &r.op {
-            RelOp::Table { name } => {
+            // an in-memory table reads as a table of its name: a backend
+            // puts a loaded table in its place before it runs the query
+            RelOp::Table { name } | RelOp::InMemory { name, .. } => {
                 let a = self.alias();
                 Ok(Select::aliased(format!("{} AS {a}", q(name)), a))
             }

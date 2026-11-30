@@ -251,36 +251,38 @@ impl Backend for Spark {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let sql = self.compile(table)?;
-        let schema = table.schema();
-        if !schema.fields.iter().any(|f| f.dtype.is_nested()) {
-            return Ok(vec![rows_to_batch(schema, &self.raw_sql(&sql)?)?]);
-        }
-        // Over Thrift an array, struct or map arrives as display text that
-        // cannot be read back with certainty. Each is asked for as JSON
-        // instead, inside an object: TO_JSON takes a struct on every version.
-        let q = |name: &str| self.dialect.quote_ident(name);
-        let columns: Vec<String> = schema
-            .fields
-            .iter()
-            .map(|f| match f.dtype.is_nested() {
-                true => format!("TO_JSON(NAMED_STRUCT('v', {})) AS {}", q(&f.name), q(&f.name)),
-                false => q(&f.name),
-            })
-            .collect();
-        let mut rows = self.raw_sql(&format!("SELECT {} FROM ({sql}) AS ibis_result", columns.join(", ")))?;
-        for row in &mut rows {
-            for (cell, f) in row.iter_mut().zip(&schema.fields).filter(|(_, f)| f.dtype.is_nested()) {
-                if let Value::String(text) = cell {
-                    let wrapped = DataType::Struct(vec![("v".into(), f.dtype.clone())]);
-                    *cell = match parse_json(text, &wrapped) {
-                        Some(Value::Struct(mut fields)) if fields.len() == 1 => fields.remove(0).1,
-                        _ => return Err(exec_err(&sql, format!("unreadable {} value {text:?}", f.dtype))),
-                    };
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let sql = self.compile(table)?;
+            let schema = table.schema();
+            if !schema.fields.iter().any(|f| f.dtype.is_nested()) {
+                return Ok(vec![rows_to_batch(schema, &self.raw_sql(&sql)?)?]);
+            }
+            // Over Thrift an array, struct or map arrives as display text that
+            // cannot be read back with certainty. Each is asked for as JSON
+            // instead, inside an object: TO_JSON takes a struct on every version.
+            let q = |name: &str| self.dialect.quote_ident(name);
+            let columns: Vec<String> = schema
+                .fields
+                .iter()
+                .map(|f| match f.dtype.is_nested() {
+                    true => format!("TO_JSON(NAMED_STRUCT('v', {})) AS {}", q(&f.name), q(&f.name)),
+                    false => q(&f.name),
+                })
+                .collect();
+            let mut rows = self.raw_sql(&format!("SELECT {} FROM ({sql}) AS ibis_result", columns.join(", ")))?;
+            for row in &mut rows {
+                for (cell, f) in row.iter_mut().zip(&schema.fields).filter(|(_, f)| f.dtype.is_nested()) {
+                    if let Value::String(text) = cell {
+                        let wrapped = DataType::Struct(vec![("v".into(), f.dtype.clone())]);
+                        *cell = match parse_json(text, &wrapped) {
+                            Some(Value::Struct(mut fields)) if fields.len() == 1 => fields.remove(0).1,
+                            _ => return Err(exec_err(&sql, format!("unreadable {} value {text:?}", f.dtype))),
+                        };
+                    }
                 }
             }
-        }
-        Ok(vec![rows_to_batch(schema, &rows)?])
+            Ok(vec![rows_to_batch(schema, &rows)?])
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {

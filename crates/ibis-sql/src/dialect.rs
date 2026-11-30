@@ -208,6 +208,11 @@ pub trait Dialect: Send + Sync {
     fn temporary(&self) -> Option<&'static str> {
         Some("TEMPORARY")
     }
+    /// Whether one query can read a temporary table twice. (MySQL cannot:
+    /// "Can't reopen table".)
+    fn temporary_read_twice(&self) -> bool {
+        true
+    }
     /// What follows the columns of `CREATE TABLE`: how the table is stored.
     fn create_table_suffix(&self) -> &'static str {
         ""

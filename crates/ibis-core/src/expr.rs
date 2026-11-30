@@ -1867,20 +1867,36 @@ impl Expr {
     /// This expression with each parameter of `values` replaced by its
     /// value, cast to the parameter's type; in subqueries too.
     pub fn bind(self, values: &[(Expr, Expr)]) -> Result<Expr> {
+        self.rebuild(&|rel| Ok(rel.clone()), &|e| Ok(e.bound(values)))
+    }
+
+    /// A parameter as its value among `values`; anything else as it is.
+    pub(crate) fn bound(self, values: &[(Expr, Expr)]) -> Expr {
         match self {
-            Expr::Param(name, t) => {
-                let given = values.iter().find(|(p, _)| matches!(p, Expr::Param(n, _) if *n == name));
-                Ok(match given {
-                    Some((_, value)) => value.clone().cast(t),
-                    None => Expr::Param(name, t),
-                })
-            }
-            Expr::ScalarSubquery(rel) => Ok(Expr::ScalarSubquery(rel.bind(values)?)),
-            Expr::Exists(rel) => Ok(Expr::Exists(rel.bind(values)?)),
+            Expr::Param(name, t) => match values.iter().find(|(p, _)| matches!(p, Expr::Param(n, _) if *n == name)) {
+                Some((_, value)) => value.clone().cast(t),
+                None => Expr::Param(name, t),
+            },
+            e => e,
+        }
+    }
+
+    /// This expression rebuilt from the top down: `node` gives what stands
+    /// for each node, and the relations of its subqueries are rebuilt with
+    /// `leaf` and `node` ([`Rel::rebuild`]).
+    pub(crate) fn rebuild(
+        self,
+        leaf: &dyn Fn(&Arc<Rel>) -> Result<Arc<Rel>>,
+        node: &dyn Fn(Expr) -> Result<Expr>,
+    ) -> Result<Expr> {
+        match node(self)? {
+            Expr::ScalarSubquery(rel) => Ok(Expr::ScalarSubquery(rel.rebuild(leaf, node)?)),
+            Expr::Exists(rel) => Ok(Expr::Exists(rel.rebuild(leaf, node)?)),
             Expr::InSubquery { arg, rel } => {
-                Ok(Expr::InSubquery { arg: Box::new(arg.bind(values)?), rel: rel.bind(values)? })
+                Ok(Expr::InSubquery { arg: Box::new(arg.rebuild(leaf, node)?), rel: rel.rebuild(leaf, node)? })
             }
-            e => e.map_children(&mut |c| c.bind(values)),
+            // a parameter that stays is met again here: it has no children
+            e => e.map_children(&mut |c| c.rebuild(leaf, node)),
         }
     }
 

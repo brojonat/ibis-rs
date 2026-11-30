@@ -87,6 +87,29 @@ impl Drop for Temp<'_> {
     }
 }
 
+/// The row Ibis's memtable tests are made of: `(1, 2.0, "3")`.
+fn mixed() -> Vec<Vec<Value>> {
+    vec![vec![1.into(), 2.0.into(), "3".into()]]
+}
+
+/// `[(1, 2), (3, 4), (5, 6)]`.
+fn pairs() -> Vec<Vec<Value>> {
+    [(1, 2), (3, 4), (5, 6)].iter().map(|(x, y)| vec![Value::Int(*x), Value::Int(*y)]).collect()
+}
+
+fn narrow() -> Schema {
+    Schema::of(&[("a", DataType::Int8), ("b", DataType::Float32), ("c", strings())])
+}
+
+/// The memtable `t` has the columns `schema` says, and run on `b`, sorted
+/// by its first column, the rows `want`.
+fn check_memtable(b: &dyn Backend, t: &Table, schema: &str, want: &[Vec<Value>]) -> Result<()> {
+    check(t.schema().to_string() == schema, || format!("want {schema}, got {}", t.schema()))?;
+    let first = t.schema().fields[0].name.clone();
+    let got = rows(b, &t.order_by([first.as_str()])?)?;
+    check(got == want, || format!("want {want:?}, got {got:?}"))
+}
+
 fn strings() -> DataType {
     DataType::String
 }
@@ -461,6 +484,101 @@ pub fn all() -> Vec<ClientCase> {
     .notimpl(&NO_NESTED);
     c.module = "test_map";
     v.push(c);
+    // Tables that hold their rows (Ibis `ibis.memtable`): they belong to no
+    // backend, and the one that runs a query loads them for it.
+    type Make = fn() -> Result<Table>;
+    let in_memory: [(&str, Make, &str); 5] = [
+        ("simple", || Table::from_rows(&["a", "b", "c"], &mixed()), "a: int64, b: float64, c: string"),
+        ("simple_auto_named", || Table::from_rows(&[], &mixed()), "col0: int64, col1: float64, col2: string"),
+        // the rows of Python values, read as the schema says
+        (
+            "simple_schema",
+            || Table::in_memory(narrow(), vec![rows_to_batch(&narrow(), &mixed())?]),
+            "a: int8, b: float32, c: string",
+        ),
+        ("dataframe", || memtable(vec![rows_to_batch(&narrow(), &mixed())?]), "a: int8, b: float32, c: string"),
+        ("list_of_dicts", || Table::from_rows(&["a"], &[vec![1.into()], vec![2.into()]]), "a: int64"),
+    ];
+    for (id, make, schema) in in_memory {
+        v.push(case(&format!("test_in_memory_table[{id}]"), move |b, _| {
+            let want = if id == "list_of_dicts" { vec![vec![1.into()], vec![2.into()]] } else { mixed() };
+            check_memtable(b, &make()?, schema, &want)
+        }));
+    }
+    v.push(case("test_filter_memory_table", |b, _| {
+        let t = Table::from_rows(&["x", "y"], &pairs())?;
+        let got = rows(b, &t.filter([t.col("x").gt(1)])?.order_by(["x"])?)?;
+        check(got == pairs()[1..], || format!("want the rows with x > 1, got {got:?}"))
+    }));
+    v.push(case("test_agg_memory_table", |b, _| {
+        let t = Table::from_rows(&["x", "y"], &pairs())?;
+        let got = rows(b, &t.aggregate([col("x").count().name("n")])?)?;
+        check(got == [[Value::Int(3)]], || format!("want 3, got {got:?}"))
+    }));
+    v.push(case("test_self_join_memory_table", |b, _| {
+        let row = |x: i64, y: i64, z: &str| vec![Value::Int(x), Value::Int(y), z.into()];
+        let t = Table::from_rows(&["x", "y", "z"], &[row(1, 2, "a"), row(2, 1, "b")])?;
+        let view = t.view();
+        let joined = t.join(&view, [t.col("x").eq(view.col("y"))], JoinKind::Inner)?;
+        let got = rows(b, &joined.select(["x", "y", "z", "z_right"])?.order_by(["x"])?)?;
+        let want = [[row(1, 2, "a"), vec!["b".into()]].concat(), [row(2, 1, "b"), vec!["a".into()]].concat()];
+        check(got == want, || format!("want {want:?}, got {got:?}"))
+    }));
+    v.push(case("test_insert_from_memtable", |b, _| {
+        let t = Temp::table(b);
+        let rows_of_x: Vec<Vec<Value>> = (0..3).map(|x| vec![Value::Int(x)]).collect();
+        let mt = Table::from_rows(&["x"], &rows_of_x)?;
+        b.create_empty_table(&t.name, mt.schema())?;
+        b.insert_from(&t.name, &mt, false)?;
+        b.insert_from(&t.name, &mt, false)?;
+        let table = b.table(&t.name)?;
+        let n = rows(b, &table)?.len();
+        check(n == 6, || format!("want 6 rows, got {n}"))?;
+        check(table.schema().to_string() == "x: int64", || format!("the table is {}", table.schema()))
+    }));
+    // What Ibis makes a table from, where Rust has it: Arrow batches, and a
+    // memtable (a query like any other). The pandas, Polars and PyArrow
+    // dataset ids are Python's.
+    for (id, from_memtable, rows_given) in [
+        ("pyarrow table", false, false),
+        ("pyarrow_single_batch", false, false),
+        ("memtable_list", true, true),
+        ("memtable pyarrow", true, false),
+    ] {
+        v.push(case(&format!("test_create_table_in_memory[{id}]"), move |b, _| {
+            let t = Temp::table(b);
+            let schema = Schema::of(&[("a", strings()), ("b", DataType::Int64)]);
+            let want = [vec![Value::from("a"), Value::Int(1)]];
+            let batch = rows_to_batch(&schema, &want)?;
+            match (from_memtable, rows_given) {
+                (false, _) => b.create_table(&t.name, &[batch])?,
+                (true, true) => {
+                    b.create_table_from(&t.name, &Table::from_rows(&["a", "b"], &want)?, CreateOptions::default())?
+                }
+                (true, false) => b.create_table_from(&t.name, &memtable(vec![batch])?, CreateOptions::default())?,
+            }
+            check(b.list_tables()?.contains(&t.name), || format!("{} is not listed", t.name))?;
+            check_rows(b, &t.name, &want)
+        }));
+    }
+    // A table of the engine joined with the result of a query, held in
+    // memory (a pandas frame in Ibis, Arrow batches here). The first reads
+    // every column of awards_players, the second the year alone.
+    for (id, year_only) in [("test_join_with_pandas", false), ("test_join_with_pandas_non_null_typed_columns", true)] {
+        let mut c = case(id, move |b, target| {
+            let early = |t: &Table| t.filter([col("yearID").lt(1900)]);
+            let (mut batting, mut awards) = (early(&target.fx.batting)?, early(&target.fx.awards_players)?);
+            if year_only {
+                (batting, awards) = (batting.select(["yearID"])?, awards.select(["yearID"])?);
+            }
+            let held = memtable(b.execute(&awards)?)?;
+            let years = batting.inner_join(&held, ["yearID"])?.aggregate([col("yearID").nunique().name("n")])?;
+            let got = rows(b, &years)?;
+            check(got == [[Value::Int(7)]], || format!("want 7 years, got {got:?}"))
+        });
+        c.module = "test_join";
+        v.push(c);
+    }
     v.extend(crate::dot_sql::cases());
     v.extend(crate::reductions::cases());
     v.extend(crate::moments::cases());

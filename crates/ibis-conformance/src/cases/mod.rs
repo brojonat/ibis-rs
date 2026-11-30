@@ -34,6 +34,7 @@ pub struct Fx {
     pub alltypes: Table,
     pub batting: Table,
     pub awards_players: Table,
+    pub diamonds: Table,
     /// The small in-memory tables of conformance/memtables.json.
     pub mem: BTreeMap<String, Table>,
     /// The backend these tables are on, and the memtables it has no column

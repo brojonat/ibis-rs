@@ -190,6 +190,19 @@ impl DataType {
 
     /// Smallest signed integer type holding `v` (Ibis `dt.infer(int)`);
     /// int64 if nothing does.
+    /// This type with every signed integer as int64, inside arrays, structs
+    /// and maps too: what Ibis reads rows of Python values as.
+    pub fn widest_ints(self) -> DataType {
+        use DataType::*;
+        match self {
+            Int8 | Int16 | Int32 => Int64,
+            Array(item) => DataType::array(item.widest_ints()),
+            Map(key, value) => DataType::map(key.widest_ints(), value.widest_ints()),
+            Struct(fields) => Struct(fields.into_iter().map(|(n, t)| (n, t.widest_ints())).collect()),
+            other => other,
+        }
+    }
+
     pub fn smallest_int(v: i128) -> DataType {
         use DataType::*;
         [Int8, Int16, Int32]

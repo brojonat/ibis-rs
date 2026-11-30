@@ -149,9 +149,11 @@ impl Backend for DuckDb {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let sql = self.compile(table)?;
-        let batches = self.raw_sql(&sql)?;
-        batches.iter().map(|b| conform_batch(b, table.schema())).collect()
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let sql = self.compile(table)?;
+            let batches = self.raw_sql(&sql)?;
+            batches.iter().map(|b| conform_batch(b, table.schema())).collect()
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {
@@ -233,6 +235,28 @@ mod tests {
         // a temporary table hides the table of its name for this connection
         con.create_table_with("t", &schema, &data, CreateOptions { overwrite: false, temp: true }).unwrap();
         assert_eq!(ints(&con, &con.table("t").unwrap()).len(), 1);
+    }
+
+    #[test]
+    fn a_memtable_is_loaded_for_one_query() {
+        let con = DuckDb::open_in_memory().unwrap();
+        con.execute_batch("CREATE TABLE t AS SELECT range AS a FROM range(5)").unwrap();
+        let m = Table::from_rows(&["a", "s"], &[vec![1.into(), "x".into()], vec![3.into(), "y".into()]]).unwrap();
+        let t = con.table("t").unwrap();
+        let joined = t.inner_join(&m, ["a"]).unwrap().order_by(["a"]).unwrap();
+        assert_eq!(ints(&con, &joined), [vec![Value::Int(1), "x".into()], vec![Value::Int(3), "y".into()]]);
+        // in a subquery, and read twice
+        let both = m.union(&m.view(), false).unwrap();
+        let found = t.filter([col("a").isin_col(both.col("a"))]).unwrap().order_by(["a"]).unwrap();
+        assert_eq!(ints(&con, &found), [vec![Value::Int(1)], vec![Value::Int(3)]]);
+        // nothing is left behind, after a query that fails either
+        assert!(con.execute(&m.select([col("s").cast(DataType::Int64).name("n")]).unwrap()).is_err());
+        assert_eq!(con.list_tables().unwrap(), ["t"]);
+        // as the data of an insert; a view cannot outlive it
+        con.insert_from("t", &m.select(["a"]).unwrap(), false).unwrap();
+        assert_eq!(ints(&con, &t.aggregate([count().name("n")]).unwrap()), [vec![Value::Int(7)]]);
+        assert!(con.create_view("v", &m, false).unwrap_err().to_string().contains("in-memory"));
+        assert_eq!(con.list_tables().unwrap(), ["t"]);
     }
 
     #[test]

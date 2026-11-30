@@ -534,9 +534,11 @@ impl Backend for Sqlite {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let sql = self.compile(table)?;
-        let rows = self.raw_sql(&sql)?;
-        Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let sql = self.compile(table)?;
+            let rows = self.raw_sql(&sql)?;
+            Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {

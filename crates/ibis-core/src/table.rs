@@ -25,9 +25,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::datatypes::{Field, Schema};
+use arrow_array::RecordBatch;
+
+use crate::backend::scratch_name;
+use crate::convert::{conform_to, rows_to_batch};
+use crate::datatypes::{DataType, Field, Schema};
 use crate::error::{Result, invalid};
 use crate::expr::{AggFunc, BinaryOp, Expr, SortKey};
+use crate::value::Value;
 
 /// Every relation node gets a unique id: it's the node's identity, used to
 /// tell `t` from `t.view()` and to resolve bound columns.
@@ -51,6 +56,13 @@ pub enum RelOp {
     /// A named table in the backend's catalog.
     Table {
         name: String,
+    },
+    /// A table that holds its rows (Ibis `ibis.memtable`), shaped like the
+    /// relation's schema. A backend loads them for the query that reads
+    /// them; `name` is what the table is called in SQL shown for inspection.
+    InMemory {
+        name: String,
+        data: Arc<Vec<RecordBatch>>,
     },
     /// Same rows as `input` under a new identity (Ibis `t.view()`), for self-joins.
     View {
@@ -135,6 +147,15 @@ pub enum JoinKind {
     Anti,
 }
 
+/// Which of the rows that agree in the `on` columns `Table::distinct_on` keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    First,
+    Last,
+    /// None of them: only a row that agrees with no other stays.
+    None,
+}
+
 /// Which rows `Table::drop_null` drops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum How {
@@ -169,12 +190,24 @@ impl Rel {
     /// value, everywhere under it. Relations keep their ids, so a column
     /// bound to one of them (`t.col("x")`) still finds it.
     pub fn bind(self: &Arc<Rel>, values: &[(Expr, Expr)]) -> Result<Arc<Rel>> {
-        let e = |e: &Expr| e.clone().bind(values);
+        self.rebuild(&|rel| Ok(rel.clone()), &|e| Ok(e.bound(values)))
+    }
+
+    /// This relation rebuilt, subqueries included: `leaf` gives what stands
+    /// for each relation that reads no other (a catalog table, an in-memory
+    /// table), `node` for each node of each expression. The relations keep
+    /// their ids.
+    pub(crate) fn rebuild(
+        self: &Arc<Rel>,
+        leaf: &dyn Fn(&Arc<Rel>) -> Result<Arc<Rel>>,
+        node: &dyn Fn(Expr) -> Result<Expr>,
+    ) -> Result<Arc<Rel>> {
+        let e = |e: &Expr| e.clone().rebuild(leaf, node);
         let named = |v: &[(String, Expr)]| v.iter().map(|(n, x)| Ok((n.clone(), e(x)?))).collect::<Result<Vec<_>>>();
         let all = |v: &[Expr]| v.iter().map(e).collect::<Result<Vec<_>>>();
-        let r = |r: &Arc<Rel>| r.bind(values);
+        let r = |r: &Arc<Rel>| r.rebuild(leaf, node);
         let op = match &self.op {
-            RelOp::Table { .. } => return Ok(self.clone()),
+            RelOp::Table { .. } | RelOp::InMemory { .. } => return leaf(self),
             RelOp::Sql { query, views } => RelOp::Sql {
                 query: query.clone(),
                 views: views.iter().map(|(n, v)| Ok((n.clone(), r(v)?))).collect::<Result<_>>()?,
@@ -214,7 +247,7 @@ impl Rel {
 
     pub fn inputs(&self) -> Vec<&Arc<Rel>> {
         match &self.op {
-            RelOp::Table { .. } => vec![],
+            RelOp::Table { .. } | RelOp::InMemory { .. } => vec![],
             RelOp::Sql { views, .. } => views.iter().map(|(_, view)| view).collect(),
             RelOp::View { input }
             | RelOp::Alias { input, .. }
@@ -245,7 +278,11 @@ impl Rel {
             }
         };
         match &self.op {
-            RelOp::Table { .. } | RelOp::Sql { .. } | RelOp::View { .. } | RelOp::SetOp { .. } => {}
+            RelOp::Table { .. }
+            | RelOp::InMemory { .. }
+            | RelOp::Sql { .. }
+            | RelOp::View { .. }
+            | RelOp::SetOp { .. } => {}
             RelOp::Filter { input, .. }
             | RelOp::Alias { input, .. }
             | RelOp::Sort { input, .. }
@@ -277,6 +314,30 @@ impl Rel {
     fn is_scalar(&self) -> bool {
         matches!(&self.op, RelOp::Aggregate { groups, .. } if groups.is_empty())
     }
+}
+
+/// A table of Arrow data, with the data's column names and types (Ibis
+/// `ibis.memtable(pyarrow_table)`). It belongs to no backend: the one that
+/// runs a query on it loads it for that query. [`Table::in_memory`] takes a
+/// schema, [`Table::from_rows`] rows of values.
+pub fn memtable(data: Vec<RecordBatch>) -> Result<Table> {
+    let Some(first) = data.first() else {
+        return invalid("memtable: no batch to read the columns from (Table::in_memory takes a schema)");
+    };
+    Table::in_memory(Schema::from_arrow(&first.schema())?, data)
+}
+
+/// An in-memory table to load before a query runs ([`Table::staged`]).
+#[derive(Clone, Debug)]
+pub struct Staged {
+    /// The id of the relation that held the rows.
+    pub id: u64,
+    /// The name the query reads them by: new for each call of `staged`.
+    pub name: String,
+    pub schema: Schema,
+    pub data: Arc<Vec<RecordBatch>>,
+    /// How many times the query reads it.
+    pub reads: usize,
 }
 
 /// A lazy table expression. Cheap to clone; building never touches a backend.
@@ -355,6 +416,69 @@ impl Table {
     /// An unbound table reference with a known schema (Ibis `ibis.table(schema, name)`).
     pub fn named(name: &str, schema: Schema) -> Table {
         Table::from_rel(Rel::new(RelOp::Table { name: name.to_string() }, schema))
+    }
+
+    /// A table of Arrow data with this schema (Ibis `ibis.memtable(data,
+    /// schema=...)`); the data may be empty. Its columns are matched to the
+    /// schema's by name, or by position when the names differ, and cast to
+    /// the schema's types.
+    pub fn in_memory(mut schema: Schema, data: Vec<RecordBatch>) -> Result<Table> {
+        check_unique(&schema.fields)?;
+        schema.fields.iter_mut().for_each(|f| f.nullable = true);
+        let data = Arc::new(conform_to(&data, &schema)?);
+        Ok(Table::from_rel(Rel::new(RelOp::InMemory { name: scratch_name("memtable"), data }, schema)))
+    }
+
+    /// A table of rows of values (Ibis `ibis.memtable(rows, columns=names)`).
+    /// With no names at all the columns are `col0`, `col1`, ... A column
+    /// has the type its values have in common, with integers as int64.
+    pub fn from_rows(names: &[&str], rows: &[Vec<Value>]) -> Result<Table> {
+        let width = rows.first().map_or(names.len(), Vec::len);
+        if let Some(row) = rows.iter().find(|row| row.len() != width) {
+            return invalid(format!("from_rows: a row of {} values among rows of {width}", row.len()));
+        }
+        if !names.is_empty() && names.len() != width {
+            return invalid(format!("from_rows: {} column names for rows of {width} values", names.len()));
+        }
+        let fields = (0..width).map(|i| {
+            let name = names.get(i).map_or_else(|| format!("col{i}"), |n| n.to_string());
+            match rows.iter().try_fold(DataType::Null, |t, row| DataType::unify(&t, &row[i].dtype())) {
+                Ok(common) => Ok(Field::new(&name, common.widest_ints())),
+                Err(_) => invalid(format!("from_rows: the values of {name} have no type in common")),
+            }
+        });
+        let schema = Schema::new(fields.collect::<Result<_>>()?);
+        let batch = rows_to_batch(&schema, rows)?;
+        Table::in_memory(schema, vec![batch])
+    }
+
+    /// This expression reading each of its in-memory tables (those of its
+    /// subqueries too) from a catalog table of a new name, and what to
+    /// create under those names for it to run. Backends that keep their
+    /// tables in an engine call this before they compile.
+    pub fn staged(&self) -> Result<(Table, Vec<Staged>)> {
+        let found: std::cell::RefCell<Vec<Staged>> = Default::default();
+        let leaf = |rel: &Arc<Rel>| {
+            let RelOp::InMemory { data, .. } = &rel.op else { return Ok(rel.clone()) };
+            let mut found = found.borrow_mut();
+            // one table for a memtable read twice (a self-join)
+            let name = match found.iter_mut().find(|s| s.id == rel.id) {
+                Some(known) => {
+                    known.reads += 1;
+                    known.name.clone()
+                }
+                None => {
+                    let name = scratch_name("memtable");
+                    let (schema, data) = (rel.schema.clone(), data.clone());
+                    found.push(Staged { id: rel.id, name: name.clone(), schema, data, reads: 1 });
+                    name
+                }
+            };
+            Ok(Arc::new(Rel { id: rel.id, op: RelOp::Table { name }, schema: rel.schema.clone() }))
+        };
+        let rel = self.rel.rebuild(&leaf, &Ok)?;
+        let staged = found.into_inner();
+        Ok(if staged.is_empty() { (self.clone(), staged) } else { (Table::from_arc(rel), staged) })
     }
 
     fn from_rel(rel: Rel) -> Table {
@@ -843,6 +967,42 @@ impl Table {
 
     pub fn distinct(&self) -> Table {
         self.wrap(RelOp::Distinct { input: self.rel.clone() }, self.schema().clone())
+    }
+
+    /// One row for each combination of values of the `on` columns (Ibis
+    /// `t.distinct(on=..., keep=...)`): the first of its rows, the last, or
+    /// with [`Keep::None`] its row only where it has just one. Which row
+    /// is first is the engine's to say: the other columns are its `first`
+    /// and `last` aggregates. With no `on` columns the whole row counts:
+    /// `Keep::First` is `distinct()`, `Keep::None` the rows that occur once.
+    pub fn distinct_on(&self, on: &[&str], keep: Keep) -> Result<Table> {
+        let names: Vec<&str> = self.schema().names().collect();
+        if let Some(unknown) = on.iter().find(|c| !names.contains(c)) {
+            return invalid(format!("distinct_on: no column {unknown:?} in {}", self.schema()));
+        }
+        let keys = match (on.is_empty(), keep) {
+            (true, Keep::First) => return Ok(self.distinct()),
+            (true, Keep::Last) => return invalid("distinct_on: rows that are the same throughout have no last one"),
+            (true, Keep::None) => names.as_slice(),
+            (false, _) => on,
+        };
+        let mut metrics: Vec<Expr> = names
+            .iter()
+            .filter(|c| !keys.contains(c))
+            .map(|c| {
+                let column = crate::expr::col(c);
+                if keep == Keep::Last { column.last().name(c) } else { column.first().name(c) }
+            })
+            .collect();
+        const ROWS: &str = "_distinct_rows";
+        if keep == Keep::None {
+            metrics.push(crate::expr::count().name(ROWS));
+        }
+        let mut out = self.group_by(keys.iter().copied()).agg(metrics)?;
+        if keep == Keep::None {
+            out = out.filter([crate::expr::col(ROWS).eq(crate::expr::lit(1))])?;
+        }
+        out.select(names)
     }
 
     /// Join on predicates: expressions over both tables' columns

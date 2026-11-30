@@ -670,23 +670,25 @@ impl Backend for Postgres {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
-        let sql = self.compile(table)?;
-        let mut rows = self.raw_sql(&sql)?;
-        // structs and maps arrive as JSON text
-        let nested: Vec<(usize, &DataType)> = table
-            .schema()
-            .fields
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.dtype.is_nested())
-            .map(|(i, f)| (i, &f.dtype))
-            .collect();
-        for row in &mut rows {
-            for (i, t) in &nested {
-                row[*i] = decode_nested(std::mem::replace(&mut row[*i], Value::Null), t);
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let sql = self.compile(table)?;
+            let mut rows = self.raw_sql(&sql)?;
+            // structs and maps arrive as JSON text
+            let nested: Vec<(usize, &DataType)> = table
+                .schema()
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.dtype.is_nested())
+                .map(|(i, f)| (i, &f.dtype))
+                .collect();
+            for row in &mut rows {
+                for (i, t) in &nested {
+                    row[*i] = decode_nested(std::mem::replace(&mut row[*i], Value::Null), t);
+                }
             }
-        }
-        Ok(vec![rows_to_batch(table.schema(), &rows)?])
+            Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        })
     }
 
     fn table(&self, name: &str) -> Result<Table> {
