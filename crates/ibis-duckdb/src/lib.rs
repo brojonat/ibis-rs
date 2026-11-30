@@ -22,6 +22,14 @@ impl Dialect for DuckDbDialect {
     fn merge(&self) -> bool {
         true
     }
+    /// The type of a column that is NULL throughout is named in quotes:
+    /// bare, `NULL` in a column definition is the constraint.
+    fn type_name(&self, t: &ibis_core::DataType) -> Result<String> {
+        match t {
+            ibis_core::DataType::Null => Ok("\"NULL\"".into()),
+            t => ibis_sql::GenericDialect.type_name(t),
+        }
+    }
     fn agg(&self, c: &ExprCompiler, f: AggFunc, arg: Option<&Expr>, tail: &str) -> Result<Option<String>> {
         let Some(x) = arg else { return Ok(None) };
         use AggFunc::*;
@@ -131,8 +139,16 @@ impl SqlClient for DuckDb {
     fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let mut app = conn.appender(name).map_err(|e| exec_err("<appender>", e))?;
+        // The appender takes no Arrow null array; a column of that type
+        // goes in as integers, all NULL, which DuckDB casts to the column.
+        let mut sent = schema.clone();
+        for field in &mut sent.fields {
+            if field.dtype == ibis_core::DataType::Null {
+                field.dtype = ibis_core::DataType::Int32;
+            }
+        }
         for b in data {
-            app.append_record_batch(conform_batch(b, schema)?).map_err(|e| exec_err("<append>", e))?;
+            app.append_record_batch(conform_batch(b, &sent)?).map_err(|e| exec_err("<append>", e))?;
         }
         app.flush().map_err(|e| exec_err("<append>", e))
     }

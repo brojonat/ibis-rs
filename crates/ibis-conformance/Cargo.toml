@@ -24,5 +24,6 @@ ibis-trino.workspace = true
 ibis-spark.workspace = true
 ibis-impala.workspace = true
 arrow-array.workspace = true
+arrow-schema.workspace = true
 parquet.workspace = true
 serde_json.workspace = true

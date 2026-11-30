@@ -145,7 +145,7 @@ def client_cases(repo: str, ids: list[str], mine: dict[str, dict[str, list[dict]
     for the connection API, dot_sql.rs for test_dot_sql, reductions.rs for
     test_aggregation, moments.rs for test_temporal, random.rs for
     test_numeric, strings.rs for test_string, engine.rs for test_generic,
-    frames.rs for test_window)
+    frames.rs for test_window, export.rs for test_export)
     to `mine`. They have no Python side: results ids are
     `client::<module>::<pytest id>`."""
     src = "crates/ibis-conformance/src"
@@ -157,6 +157,7 @@ def client_cases(repo: str, ids: list[str], mine: dict[str, dict[str, list[dict]
         "test_string": "strings.rs",
         "test_generic": "engine.rs",
         "test_window": "frames.rs",
+        "test_export": "export.rs",
     }
     files = {name: (ROOT / src / name).read_text().splitlines() for name in ("client.rs", *by_module.values())}
     for case_id in ids:

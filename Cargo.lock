@@ -1464,6 +1464,7 @@ name = "ibis-conformance"
 version = "0.1.0"
 dependencies = [
  "arrow-array",
+ "arrow-schema",
  "ibis-clickhouse",
  "ibis-core",
  "ibis-duckdb",

@@ -635,6 +635,7 @@ pub fn all() -> Vec<ClientCase> {
     v.extend(crate::strings::cases());
     v.extend(crate::engine::cases());
     v.extend(crate::frames::cases());
+    v.extend(crate::export::cases());
     v
 }
 

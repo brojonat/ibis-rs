@@ -58,5 +58,15 @@
   "test_api::test_tables_accessor_repr": "Tests Python's attribute access, tab completion or repr on `con.tables`. In Rust a table is `con.table(name)`, which test_tables_accessor_mapping covers.",
   "test_api::test_unbind": "Tests an expression's link to the connection it came from (`expr.unbind()`, `expr.get_backend()`). An ibis-rs expression holds no connection: it is run on the one it is given to.",
   "test_api::test_get_backend": "Tests an expression's link to the connection it came from (`expr.unbind()`, `expr.get_backend()`). An ibis-rs expression holds no connection: it is run on the one it is given to.",
-  "test_api::test_backend_equality": "Tests Python's `==` between a connection and other objects."
+  "test_api::test_backend_equality": "Tests Python's `==` between a connection and other objects.",
+  "test_export::test_table___arrow_c_stream__": "Tests Python's Arrow C stream protocol (`pa.table(expr)`). An ibis-rs result is Arrow record batches already.",
+  "test_export::test_to_torch": "Tests conversion of a result to PyTorch tensors.",
+  "test_export::test_to_pandas_batches_empty_table": "Tests the pandas form of a result (`to_pandas_batches`). An ibis-rs result is Arrow record batches; the test_*_to_pyarrow_batches tests cover them.",
+  "test_export::test_to_pandas_batches_nonempty_table": "Tests the pandas form of a result (`to_pandas_batches`). An ibis-rs result is Arrow record batches; the test_*_to_pyarrow_batches tests cover them.",
+  "test_export::test_to_pandas_batches_column": "Tests the pandas form of a result (`to_pandas_batches`). An ibis-rs result is Arrow record batches; the test_*_to_pyarrow_batches tests cover them.",
+  "test_export::test_to_pandas_batches_scalar": "Tests the pandas form of a result (`to_pandas_batches`). An ibis-rs result is Arrow record batches; the test_*_to_pyarrow_batches tests cover them.",
+  "test_export::test_table_to_polars": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
+  "test_export::test_column_to_memory[polars-limit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
+  "test_export::test_column_to_memory[polars-nolimit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
+  "test_export::test_scalar_to_memory[polars-nolimit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported."
 }
