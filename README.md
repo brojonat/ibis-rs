@@ -14,32 +14,33 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,397 of 1,698
+test, whether it is ported, and how each backend does on it: 1,424 of 1,683
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
-Status: pre-alpha. Nine backends, 1,400 ported Ibis tests (1,205 expression
-cases with a result from Python Ibis, 195 tests that are procedures: the
-connection API, tables held in memory, SQL as text, reductions and windows
-whose answer is the engine's to choose, random numbers, hashes) and Ibis's 22 TPC-H queries:
+Status: pre-alpha. Nine backends, 1,427 ported Ibis tests (1,205 expression
+cases with a result from Python Ibis, 222 tests that are procedures: the
+connection API, tables held in memory, results as Arrow, SQL as text,
+reductions and windows whose answer is the engine's to choose, random numbers,
+hashes) and Ibis's 22 TPC-H queries:
 
-| backend | Ibis tests (1,400) | TPC-H (22) |
+| backend | Ibis tests (1,427) | TPC-H (22) |
 |---|---|---|
-| DuckDB | 1,398 (2 expected failures, as in Ibis: no sample correlation) | 22 |
-| Polars (default) | 1,365 (35 expected failures, as in Ibis: no window frame over a range of values, no `random()` (so no `sample`), `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,365 (35 expected failures: a timestamp cannot be tried as a number, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,361 (39 expected failures, as in Ibis: no `try_cast`, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,343 (57 expected failures: a timestamp cannot be tried as a number, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,303 (97 expected failures, as in Ibis: a timestamp tried as a number is its seconds, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 982 (418 expected failures: no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 954 (446 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 934 (466 expected failures: no `try_cast` or `typeof`, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| DuckDB | 1,425 (2 expected failures, as in Ibis: no sample correlation) | 22 |
+| Polars (default) | 1,392 (35 expected failures, as in Ibis: no window frame over a range of values, no `random()` (so no `sample`), `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
+| Trino | 1,390 (37 expected failures: a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
+| Postgres | 1,386 (41 expected failures, as in Ibis: no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
+| Spark SQL | 1,368 (59 expected failures: a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
+| ClickHouse | 1,328 (99 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
+| SQLite | 1,009 (418 expected failures: no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
+| Impala | 979 (448 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
+| MySQL | 959 (468 expected failures: no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
 
 Output column names and types match Ibis's on all 1,205 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
 Ported so far: `test_generic`, `test_numeric`, `test_string`, `test_aggregation`,
 `test_temporal`, `test_join`, `test_window`, `test_set_ops`,
 `test_conditionals`, `test_column`, `test_param`, `test_array`, `test_struct`, `test_map`,
-`test_dot_sql`, `test_api`, and two thirds of `test_client`. What's next is in [TODO.md](TODO.md).
+`test_dot_sql`, `test_api`, and two thirds of `test_client` and `test_export`. What's next is in [TODO.md](TODO.md).
 
 ## Usage
 

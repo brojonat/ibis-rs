@@ -1090,3 +1090,18 @@ Other things from the same batch:
   key is one value, not a column ("lengths don't match"). A constant orders
   nothing, so ibis-polars drops literal keys from a window's order.
 
+## Results as Arrow
+
+- Most of Ibis's `test_export` asks "does `to_pyarrow` give the right kind of
+  object": a table, an array, a scalar. In ibis-rs those are a result with
+  all columns, with one, and with one row and one column, all of them record
+  batches, so the ported tests check row counts and Arrow types instead.
+- A result of no rows may be no batch at all (DuckDB) or one empty batch.
+  Do not index `batches[0]` to read a schema; the expression has it.
+- DuckDB has a type for a column that is NULL throughout, spelled `"NULL"`
+  with the quotes in a column definition (bare, it is the constraint). The
+  duckdb-rs appender refuses an Arrow null array ("Unsupported data type:
+  Null"); an all-NULL int32 array is cast to the column.
+- Spark's is `VOID`, but `INSERT ... SELECT CAST(c0 AS VOID)` fails ("cannot
+  cast STRING to VOID"): its loader would have to leave that cast out.
+

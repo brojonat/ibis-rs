@@ -93,6 +93,12 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
   - [ ] `test_catalog_consistency` (with test_client slice 3: catalogs)
+- [ ] test_export: 27 of 43 applicable ids, as procedures on what `execute` returns (`crates/ibis-conformance/src/export.rs`); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
+  - [ ] Writing a result to a file: `to_parquet` (5 ids, one partitioned, one a directory), `to_csv` (3), `to_json` (1), `to_delta` (1), `test_memtable_to_file` (2). ibis-rs returns Arrow batches and has no writers: they would be new dependencies (`parquet`, `arrow-csv`, `arrow-json`, `deltalake`) of the library. To decide: writers behind cargo features, or these ids not applicable (the Arrow crates write batches already)
+  - [ ] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `execute` returns every batch at once; a streaming `execute` would come first
+  - [ ] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits (Arrow `Decimal256`)
+  - [ ] `test_cast_non_null`: a cast to a type that takes no NULL (`"!string"`); nullability is a property of a stored column in ibis-rs
+  - [ ] ibis-spark: load a column of the null type (`VOID`: the loader casts what it inserts, and nothing casts to `VOID`)
 - [ ] Rest of test_array: `ibis.range` over timestamps (10 ids; needs an interval type), `test_repr_timestamp_array` (a repr test: not applicable)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)
