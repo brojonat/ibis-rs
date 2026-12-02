@@ -141,6 +141,7 @@ fn parse_type(name: &str) -> DataType {
         "date" => DataType::Date,
         "varbinary" => DataType::Binary,
         "uuid" => DataType::Uuid,
+        "json" => DataType::Json,
         "unknown" => DataType::Null,
         _ => {
             if let Some(args) = name.strip_prefix("decimal(").and_then(|s| s.strip_suffix(')'))
@@ -154,6 +155,23 @@ fn parse_type(name: &str) -> DataType {
             }
             DataType::String
         }
+    }
+}
+
+/// A nested result cell with its JSON documents as JSON: a value of the
+/// JSON type arrives as a string that holds the document's text, also
+/// inside an array or a map.
+fn documents(j: &Json, dtype: &DataType) -> Json {
+    match (j, dtype) {
+        (Json::String(text), DataType::Json) => serde_json::from_str(text).unwrap_or_else(|_| j.clone()),
+        (Json::Array(items), DataType::Array(item)) => Json::Array(items.iter().map(|x| documents(x, item)).collect()),
+        (Json::Object(entries), DataType::Map(_, value)) => {
+            Json::Object(entries.iter().map(|(k, x)| (k.clone(), documents(x, value))).collect())
+        }
+        (Json::Array(items), DataType::Struct(fields)) => {
+            Json::Array(items.iter().zip(fields).map(|(x, (_, t))| documents(x, t)).collect())
+        }
+        _ => j.clone(),
     }
 }
 
@@ -182,7 +200,7 @@ fn cell(j: &Json, dtype: &DataType) -> Value {
         // decimals stay text and are parsed to the output type
         (Json::String(s), _) => Value::String(s.clone()),
         // an array, a map (an object) or a row (an array of its fields)
-        (other, t) if t.is_nested() => value_from_json(other, t),
+        (other, t) if t.is_nested() => value_from_json(&documents(other, t), t),
         (other, _) => Value::String(other.to_string()),
     }
 }

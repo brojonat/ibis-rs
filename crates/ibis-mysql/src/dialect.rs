@@ -56,6 +56,7 @@ impl Dialect for MySqlDialect {
             DataType::Float64 => "DOUBLE".into(),
             DataType::Decimal { precision, scale } => format!("DECIMAL({precision}, {scale})"),
             DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "CHAR".into(),
+            DataType::Json => "JSON".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Date => "DATE".into(),
             DataType::Timestamp { .. } => "DATETIME(6)".into(),
@@ -65,8 +66,10 @@ impl Dialect for MySqlDialect {
         })
     }
 
-    fn literal(&self, v: &Value, _t: &DataType) -> Result<Option<String>> {
+    fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
         Ok(match v {
+            // the default spelling: a cast to JSON
+            Value::String(_) if *t == DataType::Json => None,
             Value::String(s) => Some(quote_str(s)),
             Value::Float(f) if !f.is_finite() => return unsupported("NaN and infinity (DOUBLE has neither)"),
             // with an exponent it is a DOUBLE; `1.5` would be an exact DECIMAL
@@ -152,6 +155,26 @@ impl Dialect for MySqlDialect {
             Func::BitwiseRightShift => Some(format!("CAST({} >> {} AS SIGNED)", a(0)?, a(1)?)),
             Func::BitwiseNot => Some(format!("CAST(~{} AS SIGNED)", a(0)?)),
             Func::Random => Some("RAND()".into()),
+            // a member by a path: `$."key"` or `$[0]`
+            Func::JsonGetItem => {
+                let path = match (ExprCompiler::lit_str(&args[1]), ExprCompiler::lit_int(&args[1])) {
+                    (Some(key), _) => quote_str(&format!("$.\"{}\"", key.replace('"', "\\\""))),
+                    (_, Some(i)) => quote_str(&format!("$[{i}]")),
+                    _ => return unsupported("a JSON member by a key or index that is not a literal"),
+                };
+                Some(format!("JSON_EXTRACT({}, {path})", a(0)?))
+            }
+            Func::JsonUnwrap => {
+                let x = a(0)?;
+                let (kinds, value) = match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => ("'STRING'", format!("JSON_UNQUOTE({x})")),
+                    DataType::Int64 => ("'INTEGER'", format!("CAST({x} AS SIGNED)")),
+                    DataType::Float64 => ("'DOUBLE', 'INTEGER', 'DECIMAL'", format!("CAST({x} AS DOUBLE)")),
+                    _ => ("'BOOLEAN'", format!("({x} = CAST('true' AS JSON))")),
+                };
+                Some(format!("CASE WHEN JSON_TYPE({x}) IN ({kinds}) THEN {value} END"))
+            }
+            Func::JsonToMap | Func::JsonToArray => return unsupported("a JSON document as a map or an array"),
             // TRIM takes off one string, not any of a set of characters
             Func::Strip | Func::LStrip | Func::RStrip => {
                 let set = r"[ \t\n\r\x0B\f]+";

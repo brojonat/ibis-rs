@@ -276,6 +276,7 @@ pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {
         String | MacAddr | Inet => "VARCHAR".into(),
         Binary => "BLOB".into(),
         Uuid => "UUID".into(),
+        Json => "JSON".into(),
         Date => "DATE".into(),
         Timestamp { tz: None } => "TIMESTAMP".into(),
         Timestamp { tz: Some(_) } => {

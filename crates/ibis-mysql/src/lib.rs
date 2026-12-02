@@ -66,6 +66,7 @@ fn parse_type(data_type: &str, column_type: &str, precision: Option<i64>, scale:
         "datetime" => DataType::Timestamp { tz: None },
         "timestamp" => DataType::Timestamp { tz: Some("UTC".into()) },
         "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => DataType::Binary,
+        "json" => DataType::Json,
         _ => DataType::String,
     }
 }

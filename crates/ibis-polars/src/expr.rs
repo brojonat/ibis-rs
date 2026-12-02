@@ -460,6 +460,7 @@ impl Tx<'_> {
                 pl::when(x.list().len().gt(pl::lit(0))).then(joined).otherwise(null())
             }
             Translate | Levenshtein => return unsupported(format!("{f:?}")),
+            JsonGetItem | JsonUnwrap | JsonToMap | JsonToArray => return unsupported("JSON"),
             UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
                 return unsupported("the parts of a URL");
             }

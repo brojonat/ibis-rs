@@ -73,6 +73,7 @@ impl Dialect for ImpalaDialect {
     fn type_name(&self, t: &DataType) -> Result<String> {
         Ok(match t {
             DataType::Null => return unsupported("the null type"),
+            DataType::Json => return unsupported("JSON"),
             DataType::Int32 => "INT".into(),
             DataType::UInt8 => "SMALLINT".into(),
             DataType::UInt16 => "INT".into(),

@@ -1005,7 +1005,7 @@ impl ExprCompiler<'_> {
                 },
                 self.d.cast_type_name(&DataType::Float64)?
             ),
-            Value::String(s) if *t == DataType::Uuid => {
+            Value::String(s) if matches!(t, DataType::Uuid | DataType::Json) => {
                 format!("CAST({} AS {})", quote_str(s), self.d.cast_type_name(t)?)
             }
             Value::String(s) => quote_str(s),
@@ -1252,6 +1252,19 @@ impl ExprCompiler<'_> {
                 format!("TRY_CAST({x} AS {})", self.d.cast_type_name(&t)?)
             }
             TypeOf => format!("TYPEOF({x})"),
+            // JSON, as DuckDB has it
+            JsonGetItem => format!("({x} -> {})", a[1]),
+            JsonUnwrap => {
+                let (kinds, value) = match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => ("'VARCHAR'", format!("JSON_EXTRACT_STRING({x}, '$')")),
+                    DataType::Int64 => ("'UBIGINT', 'BIGINT'", format!("CAST({x} AS BIGINT)")),
+                    DataType::Float64 => ("'UBIGINT', 'BIGINT', 'DOUBLE'", format!("CAST({x} AS DOUBLE)")),
+                    _ => ("'BOOLEAN'", format!("CAST({x} AS BOOLEAN)")),
+                };
+                format!("CASE WHEN JSON_TYPE({x}) IN ({kinds}) THEN {value} END")
+            }
+            JsonToMap => format!("CASE WHEN JSON_TYPE({x}) = 'OBJECT' THEN CAST({x} AS MAP(VARCHAR, JSON)) END"),
+            JsonToArray => format!("CASE WHEN JSON_TYPE({x}) = 'ARRAY' THEN CAST({x} AS JSON[]) END"),
             // each engine that has them names them its own way
             UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
                 return unsupported(self.d, "the parts of a URL");

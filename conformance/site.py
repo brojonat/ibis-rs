@@ -163,6 +163,7 @@ def client_cases(repo: str, ids: list[str], mine: dict[str, dict[str, list[dict]
         "test_impure": "impure.rs",
         "test_network": "impure.rs",
         "test_binary": "impure.rs",
+        "test_json": "json.rs",
     }
     files = {name: (ROOT / src / name).read_text().splitlines() for name in ("client.rs", *by_module.values())}
     for case_id in ids:

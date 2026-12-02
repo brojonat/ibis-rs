@@ -91,6 +91,9 @@ pub enum DataType {
     MacAddr,
     /// An IPv4 or IPv6 address, as text: `127.0.0.1` (Ibis `inet`).
     Inet,
+    /// A JSON document (Ibis `json`): an object, an array, a string, a
+    /// number, a boolean or `null`. In a result it is the document's text.
+    Json,
     Date,
     /// Timestamp without (or with) a time zone. Values are microseconds.
     Timestamp {
@@ -275,7 +278,7 @@ impl DataType {
             Float32 => ArrowType::Float32,
             Float64 => ArrowType::Float64,
             Decimal { precision, scale } => ArrowType::Decimal128(*precision, *scale),
-            String | Uuid | MacAddr | Inet => ArrowType::Utf8,
+            String | Uuid | MacAddr | Inet | Json => ArrowType::Utf8,
             Binary => ArrowType::Binary,
             Date => ArrowType::Date32,
             Timestamp { tz } => ArrowType::Timestamp(TimeUnit::Microsecond, tz.as_deref().map(Into::into)),
@@ -367,6 +370,7 @@ impl fmt::Display for DataType {
             Uuid => "uuid",
             MacAddr => "macaddr",
             Inet => "inet",
+            Json => "json",
             Date => "date",
             Timestamp { tz: None } => "timestamp",
             Timestamp { tz: Some(tz) } => return write!(f, "timestamp('{tz}')"),
@@ -453,6 +457,10 @@ impl TypeParser<'_> {
             "float64" | "float" | "double" => Float64,
             "string" | "str" => String,
             "binary" | "bytes" => Binary,
+            "uuid" => Uuid,
+            "macaddr" => MacAddr,
+            "inet" => Inet,
+            "json" => Json,
             "date" => Date,
             "decimal" => {
                 self.expect("(")?;

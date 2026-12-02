@@ -9,6 +9,7 @@ mod export;
 mod frames;
 mod impure;
 mod io;
+mod json;
 mod moments;
 mod random;
 mod reductions;

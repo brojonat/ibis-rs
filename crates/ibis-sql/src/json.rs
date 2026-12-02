@@ -17,6 +17,8 @@ pub fn value_from_json(j: &Json, t: &DataType) -> Value {
     let null = DataType::Null;
     match (j, t) {
         (Json::Null, _) => Value::Null,
+        // a JSON document stays its text
+        (document, DataType::Json) => Value::String(document.to_string()),
         (Json::Bool(b), _) => Value::Bool(*b),
         (Json::Number(n), DataType::Float32 | DataType::Float64 | DataType::Decimal { .. }) => {
             n.as_f64().map_or(Value::Null, Value::Float)

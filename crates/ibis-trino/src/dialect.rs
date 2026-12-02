@@ -54,9 +54,18 @@ impl Dialect for TrinoDialect {
         })
     }
 
-    fn literal(&self, v: &Value, _t: &DataType) -> Result<Option<String>> {
+    fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
         Ok(match v {
+            // a cast of text to JSON is a JSON string: the text is parsed
+            Value::String(s) if *t == DataType::Json => Some(format!("JSON_PARSE({})", quote_str(s))),
             Value::Float(f) => Some(double_literal(*f)),
+            _ => None,
+        })
+    }
+
+    fn cast(&self, c: &ExprCompiler, e: &Expr, to: &DataType) -> Result<Option<String>> {
+        Ok(match (c.dtype(e)?, to) {
+            (DataType::String, DataType::Json) => Some(format!("JSON_PARSE({})", c.sql(e)?)),
             _ => None,
         })
     }
@@ -252,6 +261,40 @@ impl Dialect for TrinoDialect {
                 Some(format!("CASE WHEN CARDINALITY({x}) = 0 THEN NULL ELSE ARRAY_JOIN({x}, {}) END", a(1)?))
             }
             Func::Levenshtein => Some(format!("LEVENSHTEIN_DISTANCE({}, {})", a(0)?, a(1)?)),
+            // JSON by SQL/JSON paths: `strict $?($.type() == "string")` is
+            // the document if it is of that kind, and nothing otherwise
+            Func::JsonGetItem => {
+                let path = match (ExprCompiler::lit_str(&args[1]), ExprCompiler::lit_int(&args[1])) {
+                    (Some(key), _) => quote_str(&format!("$[\"{}\"]", key.replace('"', "\\\""))),
+                    (_, Some(i)) => quote_str(&format!("$[{i}]")),
+                    _ => return unsupported("a JSON member by a key or index that is not a literal"),
+                };
+                Some(format!("JSON_EXTRACT({}, {path})", a(0)?))
+            }
+            Func::JsonUnwrap => {
+                let of = |kind: &str| -> Result<String> {
+                    Ok(format!("JSON_VALUE(JSON_FORMAT({}), 'strict $?($.type() == \"{kind}\")')", a(0)?))
+                };
+                Some(match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => of("string")?,
+                    DataType::Int64 => {
+                        let number = of("number")?;
+                        format!("CAST(IF(REGEXP_LIKE({number}, '^-?[0-9]+$'), {number}) AS BIGINT)")
+                    }
+                    DataType::Float64 => format!("CAST({} AS DOUBLE)", of("number")?),
+                    _ => format!("CAST({} AS BOOLEAN)", of("boolean")?),
+                })
+            }
+            Func::JsonToMap | Func::JsonToArray => {
+                let (kind, t) = match f {
+                    Func::JsonToMap => ("object", "MAP(VARCHAR, JSON)"),
+                    _ => ("array", "ARRAY(JSON)"),
+                };
+                Some(format!(
+                    "CAST(JSON_PARSE(JSON_QUERY(JSON_FORMAT({}), 'strict $?($.type() == \"{kind}\")')) AS {t})",
+                    a(0)?
+                ))
+            }
             // the parts of a URL; none for its user or its authority
             Func::UrlProtocol => Some(format!("URL_EXTRACT_PROTOCOL({})", a(0)?)),
             Func::UrlHost => Some(format!("URL_EXTRACT_HOST({})", a(0)?)),

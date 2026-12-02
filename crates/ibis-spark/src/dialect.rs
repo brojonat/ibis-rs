@@ -71,7 +71,7 @@ impl Dialect for SparkDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "STRING".into(),
+            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet | DataType::Json => "STRING".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { tz: None } => "TIMESTAMP_NTZ".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP".into(),
@@ -275,6 +275,31 @@ impl Dialect for SparkDialect {
                 Some(format!("IF(SIZE({x}) > 0, CONCAT_WS({}, {x}), NULL)", a(1)?))
             }
             Func::Levenshtein => Some(format!("CAST(LEVENSHTEIN({}, {}) AS BIGINT)", a(0)?, a(1)?)),
+            // No JSON type: a document is text. `get_json_object` gives a
+            // member as text (a string without its quotes), and a variant
+            // parsed from the text says what kind of document it is.
+            Func::JsonGetItem => {
+                let path = match (ExprCompiler::lit_str(&args[1]), ExprCompiler::lit_int(&args[1])) {
+                    (Some(key), _) => quote_str(&format!("$['{key}']")),
+                    (_, Some(i)) => quote_str(&format!("$[{i}]")),
+                    _ => return unsupported("a JSON member by a key or index that is not a literal"),
+                };
+                Some(format!("GET_JSON_OBJECT({}, {path})", a(0)?))
+            }
+            Func::JsonUnwrap => {
+                let v = format!("TRY_PARSE_JSON({})", a(0)?);
+                let kind = format!("SCHEMA_OF_VARIANT({v})");
+                let (is, t) = match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => (format!("{kind} = 'STRING'"), "string"),
+                    DataType::Int64 => (format!("{kind} = 'BIGINT'"), "bigint"),
+                    DataType::Float64 => {
+                        (format!("({kind} IN ('BIGINT', 'DOUBLE') OR {kind} LIKE 'DECIMAL%')"), "double")
+                    }
+                    _ => (format!("{kind} = 'BOOLEAN'"), "boolean"),
+                };
+                Some(format!("CASE WHEN {is} THEN VARIANT_GET({v}, '$', '{t}') END"))
+            }
+            Func::JsonToMap | Func::JsonToArray => return unsupported("a JSON document as a map or an array"),
             // Hive's `parse_url`: the part by name
             Func::UrlProtocol => Some(format!("PARSE_URL({}, 'PROTOCOL')", a(0)?)),
             Func::UrlAuthority => Some(format!("PARSE_URL({}, 'AUTHORITY')", a(0)?)),

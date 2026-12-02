@@ -57,7 +57,7 @@ impl Dialect for SqliteDialect {
         Ok(match t {
             DataType::Float64 => "DOUBLE".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "TEXT".into(),
+            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet | DataType::Json => "TEXT".into(),
             DataType::Timestamp { .. } => "TIMESTAMP".into(),
             t if t.is_integer() || matches!(t, DataType::Boolean | DataType::Date | DataType::Binary) => {
                 ibis_sql::default_type_name("sqlite", t)?
@@ -214,6 +214,23 @@ impl Dialect for SqliteDialect {
             // functions this crate registers on the connection (polyfill.rs)
             Func::Translate => Some(format!("ibis_translate({}, {}, {})", a(0)?, a(1)?, a(2)?)),
             Func::Levenshtein => Some(format!("ibis_levenshtein({}, {})", a(0)?, a(1)?)),
+            // JSON is text; `->>` gives a scalar as an SQL value. No arrays or maps to turn a document into.
+            Func::JsonUnwrap => {
+                let x = a(0)?;
+                let (kinds, value) = match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => ("'text'", format!("({x} ->> '$')")),
+                    DataType::Int64 => ("'integer'", format!("CAST({x} ->> '$' AS INTEGER)")),
+                    DataType::Float64 => ("'integer', 'real'", format!("CAST({x} ->> '$' AS REAL)")),
+                    _ => ("'true', 'false'", format!("({x} ->> '$')")),
+                };
+                Some(format!("CASE WHEN JSON_TYPE({x}) IN ({kinds}) THEN {value} END"))
+            }
+            Func::JsonToMap | Func::JsonToArray => {
+                return Err(Error::Unsupported {
+                    backend: "sqlite".into(),
+                    op: "a JSON document as a map or an array".into(),
+                });
+            }
             Func::Upper => Some(format!("ibis_upper({})", a(0)?)),
             Func::Lower => Some(format!("ibis_lower({})", a(0)?)),
             Func::IdenticalTo => Some(format!("({} IS {})", a(0)?, a(1)?)),

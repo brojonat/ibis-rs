@@ -103,6 +103,7 @@ impl Dialect for ClickHouseDialect {
             DataType::Decimal { precision, scale } => format!("Decimal({precision}, {scale})"),
             DataType::String | DataType::Binary | DataType::MacAddr | DataType::Inet => "String".into(),
             DataType::Uuid => "UUID".into(),
+            DataType::Json => return unsupported("JSON"),
             // Date only reaches back to 1970
             DataType::Date => "Date32".into(),
             DataType::Timestamp { tz: None } => "DateTime64(6)".into(),

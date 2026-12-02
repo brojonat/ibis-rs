@@ -732,6 +732,7 @@ pub fn all() -> Vec<ClientCase> {
     v.extend(crate::export::cases());
     v.extend(crate::io::cases());
     v.extend(crate::impure::cases());
+    v.extend(crate::json::cases());
     v
 }
 

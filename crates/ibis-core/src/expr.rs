@@ -301,6 +301,19 @@ pub enum Func {
     /// `(a, b)`: how many characters to insert, delete or replace to turn
     /// one string into the other.
     Levenshtein,
+    /// `(json, key or index)`: the member of a JSON object at a key, or the
+    /// element of a JSON array at a 0-based index, as JSON; NULL where
+    /// there is none.
+    JsonGetItem,
+    /// `(json, type)`: a JSON string, number or boolean as a value of the
+    /// type the string names; NULL where the document is not one.
+    JsonUnwrap,
+    /// A JSON object as a map from its keys to its members, as JSON; NULL
+    /// for a document that is not an object.
+    JsonToMap,
+    /// A JSON array as an array of its elements, as JSON; NULL for a
+    /// document that is not an array.
+    JsonToArray,
     /// A part of a URL, NULL where the URL has none: `UrlQuery` takes an
     /// optional second argument, the name of one parameter of the query.
     UrlProtocol,
@@ -1150,6 +1163,24 @@ impl Expr {
     /// string `other` (Ibis `levenshtein`).
     pub fn levenshtein(self, other: impl IntoOperand) -> Expr {
         func(Func::Levenshtein, vec![self, other.into_operand()])
+    }
+    // JSON. A member or an element of a JSON document is `get("key")` or
+    // `at(0)`, as of a map or an array (Ibis `js["key"]`, `js[0]`).
+    /// A JSON string, number or boolean as a value of type `t` (string,
+    /// int64, float64 or boolean); NULL where the document is not one
+    /// (Ibis `js.unwrap_as(t)`, `js.str`, `js.int`, `js.float`, `js.bool`).
+    pub fn unwrap_as(self, t: DataType) -> Expr {
+        func(Func::JsonUnwrap, vec![self, lit(t.to_string())])
+    }
+    /// A JSON object as a map from its keys to its members, which stay
+    /// JSON; NULL where the document is not an object (Ibis `js.map`).
+    pub fn json_map(self) -> Expr {
+        func(Func::JsonToMap, vec![self])
+    }
+    /// A JSON array as an array of its elements, which stay JSON; NULL
+    /// where the document is not an array (Ibis `js.array`).
+    pub fn json_array(self) -> Expr {
+        func(Func::JsonToArray, vec![self])
     }
     /// The scheme of a URL: `http` (Ibis `protocol`). This and the other
     /// parts of a URL are NULL where the URL has no such part.
@@ -2216,6 +2247,15 @@ impl Expr {
                 if *f == Func::TryCast {
                     return type_arg(&args[1]);
                 }
+                if *f == Func::JsonUnwrap {
+                    return match (&ts[0], type_arg(&args[1])?) {
+                        (T::Json | T::Null, t @ (T::String | T::Int64 | T::Float64 | T::Boolean)) => Ok(t),
+                        (T::Json | T::Null, t) => {
+                            invalid(format!("unwrap_as takes string, int64, float64 or boolean, got {t}"))
+                        }
+                        (other, _) => invalid(format!("unwrap_as needs JSON, got {other}")),
+                    };
+                }
                 let literal_name = |e: &Expr| match e.unaliased() {
                     Expr::Literal(Value::String(s), _) => Ok(s.clone()),
                     other => invalid(format!("{f:?}: a field name must be a string literal, got {other}")),
@@ -2430,6 +2470,10 @@ pub fn string_form(f: Func, args: &[Expr], types: &[DataType]) -> Option<Expr> {
     let text = |t: &T| *t == T::String;
     let open = |e: &Expr| matches!(e, Expr::Literal(Value::Null, _));
     let s = || args[0].clone();
+    // `js.at(0)` and `js.get("key")` on a JSON document
+    if types.first() == Some(&T::Json) && matches!(f, Func::ArrayIndex | Func::MapGet) {
+        return Some(func(Func::JsonGetItem, vec![s(), args[1].clone()]));
+    }
     match f {
         Func::ArrayIndex if text(types.first()?) => Some(s().substr(args[1].clone(), Some(lit(1)))),
         Func::ArraySlice if text(types.first()?) => Some(match (open(&args[1]), open(&args[2])) {
@@ -2643,6 +2687,17 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
         IdenticalTo => T::Boolean,
         // typed from its argument, where the expression is at hand (`Expr::dtype`)
         TryCast => return invalid("try_cast is typed by the type it names"),
+        JsonUnwrap => return invalid("unwrap_as is typed by the type it names"),
+        JsonGetItem | JsonToMap | JsonToArray => {
+            if !matches!(first, T::Json | T::Null) {
+                return invalid(format!("{f:?} needs JSON, got {first}"));
+            }
+            match f {
+                JsonToMap => T::map(T::String, T::Json),
+                JsonToArray => T::array(T::Json),
+                _ => T::Json,
+            }
+        }
         TypeOf => T::String,
         Hash => T::Int64,
         HexDigest => {

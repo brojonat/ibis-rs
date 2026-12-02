@@ -50,6 +50,7 @@ impl Dialect for PostgresDialect {
             DataType::Float64 => "DOUBLE PRECISION".into(),
             DataType::String | DataType::MacAddr | DataType::Inet => "TEXT".into(),
             DataType::Binary => "BYTEA".into(),
+            DataType::Json => "JSONB".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMPTZ".into(),
             t => ibis_sql::default_type_name("postgres", t)?,
         })
@@ -120,6 +121,25 @@ impl Dialect for PostgresDialect {
             Func::Now => Some("(NOW() AT TIME ZONE 'UTC')".into()),
             Func::Today => Some("CAST(NOW() AT TIME ZONE 'UTC' AS DATE)".into()),
             Func::Uuid => Some("GEN_RANDOM_UUID()".into()),
+            // JSONB: `#>> '{}'` is the document as text, a string without its quotes
+            Func::JsonUnwrap => {
+                let (x, text) = (a(0)?, format!("({} #>> '{{}}')", a(0)?));
+                let (kind, value) = match ibis_core::expr::type_arg(&args[1])? {
+                    DataType::String => ("'string'", text),
+                    DataType::Int64 => {
+                        ("'number'", format!("CASE WHEN {text} ~ '^-?[0-9]+$' THEN CAST({text} AS BIGINT) END"))
+                    }
+                    DataType::Float64 => ("'number'", format!("CAST({text} AS DOUBLE PRECISION)")),
+                    _ => ("'boolean'", format!("CAST({text} AS BOOLEAN)")),
+                };
+                Some(format!("CASE WHEN JSONB_TYPEOF({x}) = {kind} THEN {value} END"))
+            }
+            // a map is JSONB here already
+            Func::JsonToMap => Some(format!("CASE WHEN JSONB_TYPEOF({x}) = 'object' THEN {x} END", x = a(0)?)),
+            Func::JsonToArray => Some(format!(
+                "CASE WHEN JSONB_TYPEOF({x}) = 'array' THEN ARRAY(SELECT * FROM JSONB_ARRAY_ELEMENTS({x})) END",
+                x = a(0)?
+            )),
             Func::StringToTimestamp | Func::StringToDate => {
                 let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
                     return Err(Error::Unsupported {
@@ -423,6 +443,8 @@ fn parse_type(name: &str, precision: Option<i32>, scale: Option<i32>) -> DataTyp
         "timestamp with time zone" => DataType::Timestamp { tz: Some("UTC".into()) },
         "bytea" => DataType::Binary,
         "uuid" => DataType::Uuid,
+        // one that `create_table` did not make a struct or a map of
+        "json" | "jsonb" => DataType::Json,
         _ => DataType::String,
     }
 }
