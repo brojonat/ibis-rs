@@ -109,6 +109,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `DataType::MacAddr` and `DataType::Inet` (Ibis `macaddr`, `inet`): text on every engine, in results too; an `inet` literal is `toIPv4`/`toIPv6` on ClickHouse.
 - A literal of bytes (`lit(Value::Binary(..))`) compiles on every SQL backend (`X'41'`, `'\x41'::BLOB` on DuckDB, `'\x41'::BYTEA` on Postgres, `unhex` on ClickHouse); it was `Unsupported` outside Spark and Impala.
 - Conformance: `test_parse_url` (10 ids, procedures), `test_timestamp_range` and `test_timestamp_range_zero_step` (10, with goldens), `test_expr_caching` (5), `test_network` (3) and `test_binary` (1) are ported: `test_string` is at 126 of 127 applicable ids, `test_array` complete.
+- `DataType::Json` (Ibis `json`): a JSON document, text in a result. On a document, `get("key")` and `at(i)` are a member of an object and an element of an array, as JSON (`Func::JsonGetItem`; Ibis `js["key"]`, `js[i]`); `unwrap_as(type)` is a string, number or boolean as a value, NULL for any other document (Ibis `js.str`, `js.int`, `js.float`, `js.bool`); `json_map()` and `json_array()` are an object as `map<string, json>` and an array as `array<json>` (Ibis `js.map`, `js.array`). A document is `lit_as(text, DataType::Json)` or a cast of a string. On DuckDB (`JSON`), Postgres (`JSONB`), Trino (`JSON`), MySQL (`JSON`), SQLite and Spark (text, with their JSON functions); MySQL, SQLite and Spark have no map or array form, as in Ibis. Not on ClickHouse, Impala or Polars.
+- Conformance: `test_json` (13 ids, `crates/ibis-conformance/src/json.rs`) and `test_json_to_pyarrow` of `test_client`, as procedures on Ibis's `json_t` table (a memtable of conformance/memtables.json).
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -159,6 +161,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `Cargo.lock` gains about 90 packages, all behind ibis-core's `delta` feature (Delta Lake's crate, with its own arrow 59, object_store, tokio and rustls). The conformance harness turns all four file features on, so CI builds them.
 - **Breaking:** `DataType` also gains `MacAddr` and `Inet`, and `Func` the eight `Url*` variants.
 - ibis-trino: a `varbinary` column in a result is its bytes. Trino sends them as base64, which came back as the bytes of that text.
+- **Breaking:** `DataType` also gains `Json`, and `Func` the four `Json*` variants.
+- ibis-postgres and ibis-mysql: `Backend::table` reports a `json` (or `jsonb`) column as `DataType::Json`; it was `string`. (A Postgres `jsonb` column that `create_table` made for a struct or a map is still that struct or map.)
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

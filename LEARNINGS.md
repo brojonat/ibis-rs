@@ -1209,3 +1209,34 @@ Other things from the same batch:
   no function for the user or the authority: the same expected failures as
   Ibis's. Hive's `parse_url` (Impala, Spark) has every part.
 
+## JSON
+
+- Results are compared as parsed documents: DuckDB writes `[1,2,3,4]`,
+  Postgres `[1, 2, 3, 4]`, and Spark's `get_json_object` hands a string
+  member back without its quotes (`foo`), which is not JSON at all. Ibis
+  does the same on the way into pandas (`json.loads`, keeping what fails).
+- Trino: `CAST(varchar AS JSON)` makes a JSON *string* of the text;
+  `JSON_PARSE` reads it. In a result a JSON value is a string holding the
+  document's text, inside arrays and maps too, so a `map<varchar, json>`
+  arrives as `{"a": "[1,2,3,4]"}` and each value is parsed again
+  (`documents` in ibis-trino). Postgres hands a JSONB map's members over as
+  JSON proper. One decoder cannot serve both.
+- Trino has no "type of this document" function for JSON values: Ibis's
+  trick is an SQL/JSON path with a filter, `strict $?($.type() == "string")`,
+  through `JSON_VALUE(JSON_FORMAT(x), ...)`.
+- SQLite: a column declared `JSON` has numeric affinity (`'42'` is stored as
+  the integer). Documents are `TEXT` there; `json_type` says `'true'` and
+  `'false'` for the booleans, `'integer'` and `'real'` for numbers.
+- Spark 4 has no JSON type but has variants: `TRY_PARSE_JSON(text)`,
+  `SCHEMA_OF_VARIANT` (`'STRING'`, `'BIGINT'`, `'DECIMAL(4,2)'`,
+  `'BOOLEAN'`) and `VARIANT_GET(v, '$', 'double')` unwrap a document
+  without the Python UDFs Ibis uses.
+- MySQL's `JSON_TYPE` says `'INTEGER'`, `'DOUBLE'` or `'DECIMAL'` for
+  numbers (37.37 is a `DOUBLE`), and a boolean is compared with
+  `CAST('true' AS JSON)`.
+- In ibis-postgres a map is JSONB already, so `json_map()` there is the
+  document itself where it is an object. Ibis marks Postgres as not having
+  it (its maps are `hstore`).
+- A JSON literal "passes" on ClickHouse, Impala and Polars, which have no
+  JSON here: the literal is text and comes back as written.
+

@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,495 Ibis tests (1,215 expression cases, 280 procedures) + 22 TPC-H queries. DuckDB 1,482, Trino 1,454, Postgres 1,442, Polars 1,438, Spark 1,434, ClickHouse 1,388, SQLite 1,058, Impala 1,031, MySQL 998; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,492 of 1,674 applicable test ids (89%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,509 Ibis tests (1,215 expression cases, 294 procedures) + 22 TPC-H queries. DuckDB 1,496, Trino 1,468, Postgres 1,456, Spark 1,446, Polars 1,440, ClickHouse 1,389, SQLite 1,070, Impala 1,032, MySQL 1,010; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,506 of 1,674 applicable test ids (90%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -116,6 +116,11 @@ Coverage of the Ibis suite: 1,492 of 1,674 applicable test ids (89%); per module
   - [ ] A range of timestamps takes a literal step of one unit (`interval(1, Hour)`, or its negation); a step that is a column, or of mixed units, is refused
 - [x] test_expr_caching (5 ids): `Cached::new(&con, &query)`, Ibis `table.cache()`
   - [ ] Ibis caches by expression: a second `cache()` of the same expression is the same table. A `Cached` is cloned instead; two `Cached::new` of one query are two tables
+- [x] test_json: all 13 ids, and test_json_to_pyarrow of test_client. `DataType::Json`; `get`/`at` on a document, `unwrap_as`, `json_map`, `json_array` (`crates/ibis-conformance/src/json.rs`)
+  - [ ] JSON on Polars (Ibis has it there: `str.json_path_match`, `str.json_decode`; the `json` and `extract_jsonpath` features of the `polars` crate) and on ClickHouse (its `JSON` type; Ibis: "upstream is broken")
+  - [ ] ibis-duckdb: `Backend::table` reads a `JSON` column as `string` (the type comes from the Arrow schema of a query, where JSON is text; `DESCRIBE` says `JSON`)
+  - [ ] A member by a key or an index that is not a literal, on MySQL, Trino and Spark (the path is built at compile time); on Spark a string member comes back without its quotes, so unwrapping a member of a member there is unreliable
+  - [ ] `json_map` and `json_array` on MySQL, SQLite and Spark (none in Ibis either); JSON `null` against SQL NULL is whatever the engine does
 - [x] test_network (3 ids: `DataType::MacAddr`, `DataType::Inet`, text everywhere) and test_binary (1 id: a literal of bytes)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)
@@ -130,7 +135,7 @@ Coverage of the Ibis suite: 1,492 of 1,674 applicable test ids (89%); per module
   - [x] Slice 4: `ibis.memtable`: test_in_memory_table (5), the filter, aggregate and self-join of one, test_insert_from_memtable, test_create_table_in_memory from Arrow batches and from a memtable (4). 25 of test_client's 78 applicable ids are still missing
   - [ ] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `Polars::register` takes a `DataFrame`; the other backends would need it as Arrow
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test
-  - [ ] Still to decide: `test_from_connection` (wrapping a driver connection: `Postgres::new(client)` exists), `test_json_to_pyarrow` (needs a JSON type), `test_schema_with_caching`, `test_close_connection`, `test_connect_url`
+  - [ ] Still to decide: `test_from_connection` (wrapping a driver connection: `Postgres::new(client)` exists), `test_schema_with_caching`, `test_close_connection`, `test_connect_url`
 - [x] test_dot_sql: `Table::alias`, `Backend::sql_over` (Ibis `t.sql`), `Table::as_scalar`. 15 ids ported as procedures (`crates/ibis-conformance/src/dot_sql.rs`), passing on all nine backends; 45 ids not applicable (sqlglot transpiling between dialects, a repr test)
   - [ ] `test_order_by_no_projection` reads awards_players, not Ibis's astronauts table (not among the fixtures): load astronauts and use it
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
