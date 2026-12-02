@@ -1240,3 +1240,21 @@ Other things from the same batch:
 - A JSON literal "passes" on ClickHouse, Impala and Polars, which have no
   JSON here: the literal is text and comes back as written.
 
+## As-of joins
+
+- No engine-specific `ASOF JOIN` was needed: a left join on `left.t >=
+  right.t` (and the keys) gives every candidate pair, and
+  `right.t = MAX(right.t) OVER (PARTITION BY <the left row>)` keeps the
+  nearest. Eight SQL engines run it as written; Ibis, which compiles its
+  own join kind, has it on three.
+- The partition is by every column of the left table, because a row has no
+  identity of its own: two left rows that are the same in every column
+  share a partition (harmless: each keeps the same nearest row), and a tie
+  in `right.t` gives a left row more than one match where pandas takes the
+  last.
+- A tolerance is not a second join (Ibis's way): the right-hand columns of
+  a pair that is too far off are replaced by NULLs in a projection.
+- ibis-polars cannot run it: its joins take equalities only. Polars's own
+  `join_asof` is the way there, which means recognising the as-of join
+  before it is rewritten (a `RelOp` of its own, or a Polars-side pattern).
+

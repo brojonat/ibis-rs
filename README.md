@@ -14,33 +14,33 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,506 of 1,674
+test, whether it is ported, and how each backend does on it: 1,514 of 1,674
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
-Status: pre-alpha. Nine backends, 1,509 ported Ibis tests (1,215 expression
-cases with a result from Python Ibis, 294 tests that are procedures: the
+Status: pre-alpha. Nine backends, 1,517 ported Ibis tests (1,215 expression
+cases with a result from Python Ibis, 302 tests that are procedures: the
 connection API, tables held in memory, results as Arrow, files read and
 written, SQL as text, reductions and windows whose answer is the engine's to
-choose, random numbers, UUIDs, JSON, the parts of a URL, cached tables, hashes) and Ibis's 22 TPC-H queries:
+choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes) and Ibis's 22 TPC-H queries:
 
-| backend | Ibis tests (1,509) | TPC-H (22) |
+| backend | Ibis tests (1,517) | TPC-H (22) |
 |---|---|---|
-| DuckDB | 1,496 (13 expected failures: as in Ibis no sample correlation and no URL functions; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
-| Polars (default) | 1,440 (69 expected failures, as in Ibis but for JSON, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,468 (41 expected failures: no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,456 (53 expected failures: the two shared ones, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,446 (63 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,389 (120 expected failures: the two shared ones, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 1,070 (439 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 1,032 (477 expected failures: the two shared ones, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 1,010 (499 expected failures: the two shared ones, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| DuckDB | 1,504 (13 expected failures: as in Ibis no sample correlation and no URL functions; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
+| Polars (default) | 1,440 (77 expected failures, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
+| Trino | 1,476 (41 expected failures: no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
+| Postgres | 1,464 (53 expected failures: the two shared ones, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
+| Spark SQL | 1,454 (63 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
+| ClickHouse | 1,397 (120 expected failures: the two shared ones, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
+| SQLite | 1,078 (439 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
+| Impala | 1,040 (477 expected failures: the two shared ones, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
+| MySQL | 1,018 (499 expected failures: the two shared ones, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
 
 Output column names and types match Ibis's on all 1,215 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
 Ported so far: `test_generic`, `test_numeric`, `test_string`, `test_aggregation`,
 `test_temporal`, `test_join`, `test_window`, `test_set_ops`,
 `test_conditionals`, `test_column`, `test_param`, `test_array`, `test_struct`, `test_map`,
-`test_dot_sql`, `test_api`, `test_io`, `test_uuid`, `test_impure`, `test_expr_caching`, `test_network`, `test_binary`, `test_json`, most of `test_export` and two thirds of `test_client`. What's next is in [TODO.md](TODO.md).
+`test_dot_sql`, `test_api`, `test_io`, `test_uuid`, `test_impure`, `test_expr_caching`, `test_network`, `test_binary`, `test_json`, `test_asof_join`, most of `test_export` and two thirds of `test_client`. What's next is in [TODO.md](TODO.md).
 
 ## Usage
 
@@ -256,6 +256,22 @@ let pairs = keyed.inner_join(&keyed.filter([col("idx").lt(3)])?, ["key"])?;
 con.execute(&pairs)?;
 // the table (temporary, where the engine has them) goes with `keyed`, or at `keyed.release()`
 ```
+
+### As-of joins
+
+```rust
+// each trade with the latest quote at or before it, for its symbol, if that is within two seconds
+trades.asof_join(&quotes, ("time", "time"), AsOf::Backward, &["symbol"], Some(interval(2, IntervalUnit::Second)))?;
+```
+
+- `AsOf::Backward` takes the last row of the right table at or before each
+  row (Ibis `left.time >= right.time`), `AsOf::Forward` the first at or
+  after. A row with no such row, or none within the tolerance, keeps NULLs
+  for the right table's columns, which follow the left's as in a left join
+  (`time_right` for a name both have).
+- It compiles to a left join on the inequality and a window that keeps the
+  nearest pair: every SQL backend runs it, at the cost of comparing each row
+  with all the rows of its key on that side of it. Not on Polars yet.
 
 ### JSON
 

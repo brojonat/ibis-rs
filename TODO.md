@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,509 Ibis tests (1,215 expression cases, 294 procedures) + 22 TPC-H queries. DuckDB 1,496, Trino 1,468, Postgres 1,456, Spark 1,446, Polars 1,440, ClickHouse 1,389, SQLite 1,070, Impala 1,032, MySQL 1,010; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,506 of 1,674 applicable test ids (90%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,517 Ibis tests (1,215 expression cases, 302 procedures) + 22 TPC-H queries. DuckDB 1,504, Trino 1,476, Postgres 1,464, Spark 1,454, Polars 1,440, ClickHouse 1,397, SQLite 1,078, Impala 1,040, MySQL 1,018; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -121,6 +121,10 @@ Coverage of the Ibis suite: 1,506 of 1,674 applicable test ids (90%); per module
   - [ ] ibis-duckdb: `Backend::table` reads a `JSON` column as `string` (the type comes from the Arrow schema of a query, where JSON is text; `DESCRIBE` says `JSON`)
   - [ ] A member by a key or an index that is not a literal, on MySQL, Trino and Spark (the path is built at compile time); on Spark a string member comes back without its quotes, so unwrapping a member of a member there is unreliable
   - [ ] `json_map` and `json_array` on MySQL, SQLite and Spark (none in Ibis either); JSON `null` against SQL NULL is whatever the engine does
+- [x] test_asof_join: all 8 ids. `Table::asof_join`, a rewrite to a left join on the inequality and a window that keeps the nearest pair
+  - [ ] As-of joins on Polars (Ibis has them: `join_asof`). The rewrite needs a left join on an inequality, which ibis-polars does not have; either that, or the as-of join kept as a `RelOp` of its own for the backend to run natively (DuckDB's `ASOF JOIN` and ClickHouse's would then be one pass instead of a join and a window over every candidate pair)
+  - [ ] The rewrite compares every left row with every right row of its key that is on the right side of it: on a long history that is many pairs per row. Native as-of joins (DuckDB, ClickHouse, Polars) avoid it
+  - [ ] `on` is a pair of column names and `by` columns named alike on both sides; Ibis takes any inequality and any further predicates
 - [x] test_network (3 ids: `DataType::MacAddr`, `DataType::Inet`, text everywhere) and test_binary (1 id: a literal of bytes)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)
