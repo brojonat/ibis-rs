@@ -14,33 +14,33 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,424 of 1,683
+test, whether it is ported, and how each backend does on it: 1,463 of 1,675
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
-Status: pre-alpha. Nine backends, 1,427 ported Ibis tests (1,205 expression
-cases with a result from Python Ibis, 222 tests that are procedures: the
-connection API, tables held in memory, results as Arrow, SQL as text,
-reductions and windows whose answer is the engine's to choose, random numbers,
-hashes) and Ibis's 22 TPC-H queries:
+Status: pre-alpha. Nine backends, 1,466 ported Ibis tests (1,205 expression
+cases with a result from Python Ibis, 261 tests that are procedures: the
+connection API, tables held in memory, results as Arrow, files read and
+written, SQL as text, reductions and windows whose answer is the engine's to
+choose, random numbers, UUIDs, hashes) and Ibis's 22 TPC-H queries:
 
-| backend | Ibis tests (1,427) | TPC-H (22) |
+| backend | Ibis tests (1,466) | TPC-H (22) |
 |---|---|---|
-| DuckDB | 1,425 (2 expected failures, as in Ibis: no sample correlation) | 22 |
-| Polars (default) | 1,392 (35 expected failures, as in Ibis: no window frame over a range of values, no `random()` (so no `sample`), `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,390 (37 expected failures: a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,386 (41 expected failures, as in Ibis: no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,368 (59 expected failures: a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,328 (99 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 1,009 (418 expected failures: no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 979 (448 expected failures, as in Ibis: a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 959 (468 expected failures: no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| DuckDB | 1,463 (3 expected failures: as in Ibis no sample correlation; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
+| Polars (default) | 1,419 (47 expected failures, as in Ibis but for one, a compressed CSV file, which only DuckDB reads here: no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
+| Trino | 1,427 (39 expected failures: the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
+| Postgres | 1,423 (43 expected failures: the two shared ones, and as in Ibis no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
+| Spark SQL | 1,405 (61 expected failures: the two shared ones, a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
+| ClickHouse | 1,361 (105 expected failures: the two shared ones, and as in Ibis two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
+| SQLite | 1,039 (427 expected failures: the two shared ones, a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
+| Impala | 1,012 (454 expected failures: the two shared ones, and as in Ibis `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
+| MySQL | 989 (477 expected failures: the two shared ones, UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
 
 Output column names and types match Ibis's on all 1,205 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
 Ported so far: `test_generic`, `test_numeric`, `test_string`, `test_aggregation`,
 `test_temporal`, `test_join`, `test_window`, `test_set_ops`,
 `test_conditionals`, `test_column`, `test_param`, `test_array`, `test_struct`, `test_map`,
-`test_dot_sql`, `test_api`, and two thirds of `test_client` and `test_export`. What's next is in [TODO.md](TODO.md).
+`test_dot_sql`, `test_api`, `test_io`, `test_uuid`, `test_impure`, most of `test_export` and two thirds of `test_client`. What's next is in [TODO.md](TODO.md).
 
 ## Usage
 
@@ -187,6 +187,69 @@ t.describe()?;                                          // a row per column: cou
   has arrays). `describe` needs `quantile` for numbers and `mode` for strings,
   which not every engine has.
 
+### Files
+
+Reading and writing files are cargo features of `ibis-rs`, one per format and
+none on by default: `parquet`, `csv`, `json`, `delta`.
+
+```rust
+con.to_parquet(&t, Path::new("out.parquet"))?;                 // run the query, write its result
+con.to_parquet_dir(&t, Path::new("out"), 100_000)?;            // part-0.parquet, part-1.parquet, ...: 100,000 rows each at most
+con.to_csv(&t, Path::new("out.csv"))?;                         // a header line; NULL is an empty field
+con.to_json(&t, Path::new("out.json"))?;                       // an array of one object per row
+con.to_delta(&t, Path::new("out.delta"))?;                     // a new Delta Lake table
+
+let events = con.read_parquet(&["data/*.parquet"], None)?;     // a path may be a pattern
+let stones = con.read_csv(&["a.csv", "b.csv"], Some("stones"))?;  // under a name: `con.table("stones")` later
+let rows = con.read_json(&["rows.json"], None)?;               // one object per line, or an array of them
+let sales = con.read_delta("out.delta", None)?;                // the current version of a Delta Lake table
+
+// the writers' own options, on what `execute` returned
+use ibis_rs::parquet::{basic::Compression, file::properties::WriterProperties};
+let props = WriterProperties::builder().set_compression(Compression::ZSTD(Default::default())).build();
+ibis_rs::write::parquet(Path::new("out.parquet"), t.schema(), &con.execute(&t)?, props)?;
+let tabs = ibis_rs::arrow_csv::WriterBuilder::new().with_delimiter(b'\t');
+ibis_rs::write::csv(Path::new("out.tsv"), t.schema(), &con.execute(&t)?, tabs)?;
+```
+
+- A writer takes the batches `execute` returned (`ibis_rs::write`), so the
+  whole result is in memory before the file is written.
+- DuckDB reads files itself: `read_*` there is a temporary view over
+  `read_parquet`, `read_csv` or `read_json`, which reads when it is queried
+  and only what the query needs, compressed files too. It needs no cargo
+  feature (but `read_delta` does).
+- Every other backend reads with the Arrow crates, whole files into memory.
+  With a table name the rows are loaded into a table of that name, which
+  replaces one already there; without one they are a
+  [table in memory](#tables-in-memory), loaded again by each query that reads
+  it. The types of CSV and JSON columns are inferred from the first file. No
+  compressed CSV.
+- `ibis_rs::read::{parquet, csv, json, delta}` are the same readers without a
+  connection: they return the table in memory.
+- `delta` brings in Delta Lake's crate (`deltalake-core`) and about 90
+  packages behind it, tokio, rustls and an arrow of its own among them.
+  `to_delta` creates a table and refuses one that is there; `read_delta`
+  refuses a partitioned table and one with deletion vectors or column
+  mapping, where the Parquet files are not the whole story.
+
+### UUIDs and values drawn at random
+
+```rust
+uuid()                                                          // a new random UUID for each row
+lit_as("08f48812-7948-4718-96c7-27fa6a398db6", DataType::Uuid)  // a given one; or a cast of text
+random()                                                        // a float in [0, 1)
+```
+
+- `DataType::Uuid` is the engine's UUID type on DuckDB, Postgres, Trino and
+  ClickHouse and text on the others. In a result a UUID is text (an Arrow
+  string column). `uuid()` is not on Polars; MySQL's are version 1.
+- A value drawn in one `select` and read twice by the next is one value, on
+  the engines that keep the inner query whole. MySQL and SQLite fold it into
+  the outer one and draw once per mention; Impala does for `uuid()`.
+- A table expression that is read twice (a self-join) is written out twice
+  in the SQL, so what it draws is drawn twice: the two sides of a self-join
+  on a generated key do not match. `create_table_from` first, to draw once.
+
 ### Arrays, structs and maps
 
 `DataType` has `Array`, `Struct` and `Map` (`"array<struct<a: int64>>".parse()`
@@ -297,7 +360,7 @@ A backend whose container is not running is skipped with a note on stderr, so
 | path | what |
 |---|---|
 | `crates/ibis-rs` | the crate users depend on: re-exports, a feature per backend, `connect(url)` |
-| `crates/ibis-core` | datatypes, schema, IR (`Rel`, `Expr`), `Table`/`Expr` API, `Backend` trait |
+| `crates/ibis-core` | datatypes, schema, IR (`Rel`, `Expr`), `Table`/`Expr` API, `Backend` trait; file readers and writers (`read`, `write`) behind the features `parquet`, `csv`, `json`, `delta` |
 | `crates/ibis-sql` | IR → SQL compiler; the `Dialect` trait is the SQL plugin seam |
 | `crates/ibis-polars` | Polars backend: the IR becomes a `LazyFrame`, no SQL; subqueries are rewritten as joins |
 | `crates/ibis-duckdb` | DuckDB backend (bundled DuckDB, Arrow-native results) |

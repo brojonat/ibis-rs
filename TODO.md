@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,336 Ibis tests (1,203 expression cases, 133 procedures) + 22 TPC-H queries. DuckDB 1,334, Trino 1,306, Polars 1,302, Postgres 1,297, Spark 1,283, ClickHouse 1,242, SQLite 922, Impala 903, MySQL 883; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,466 Ibis tests (1,205 expression cases, 261 procedures) + 22 TPC-H queries. DuckDB 1,463, Trino 1,427, Postgres 1,423, Polars 1,419, Spark 1,405, ClickHouse 1,361, SQLite 1,039, Impala 1,012, MySQL 989; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,463 of 1,675 applicable test ids (87%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -93,12 +93,24 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
   - [ ] `test_catalog_consistency` (with test_client slice 3: catalogs)
-- [ ] test_export: 27 of 43 applicable ids, as procedures on what `execute` returns (`crates/ibis-conformance/src/export.rs`); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
-  - [ ] Writing a result to a file: `to_parquet` (5 ids, one partitioned, one a directory), `to_csv` (3), `to_json` (1), `to_delta` (1), `test_memtable_to_file` (2). ibis-rs returns Arrow batches and has no writers: they would be new dependencies (`parquet`, `arrow-csv`, `arrow-json`, `deltalake`) of the library. To decide: writers behind cargo features, or these ids not applicable (the Arrow crates write batches already)
+- [ ] test_export: 38 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
+  - [ ] `test_roundtrip_partitioned_parquet`: `to_parquet(partition_by=)`. Ibis has it on DuckDB only (`COPY ... (PARTITION_BY ...)`); `read_parquet` with a pattern is there to read it back
+  - [ ] The writers take what `execute` returned, so a whole result is in memory first. DuckDB could write its own files (`COPY (query) TO`), and a streaming `execute` would let the others write batch by batch
   - [ ] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `execute` returns every batch at once; a streaming `execute` would come first
   - [ ] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits (Arrow `Decimal256`)
   - [ ] `test_cast_non_null`: a cast to a type that takes no NULL (`"!string"`); nullability is a property of a stored column in ibis-rs
   - [ ] ibis-spark: load a column of the null type (`VOID`: the loader casts what it inserts, and nothing casts to `VOID`)
+  - [ ] `to_delta` only creates a table (Ibis passes `mode=` on to append or overwrite); `deltalake-core` is on arrow 59, so batches are copied across as an IPC stream. Drop the copy when it moves to the workspace's arrow
+- [x] test_io: all 12 ids, as procedures (`crates/ibis-conformance/src/io.rs`). `Backend::read_parquet`, `read_csv`, `read_json`, `read_delta`: views over DuckDB's own readers; on the other backends the Arrow crates, into a table (with a name) or a table in memory (without)
+  - [ ] Every backend but DuckDB reads whole files into memory, and without a table name loads them again for each query (a memtable). Polars has lazy scans (`scan_parquet`, `scan_csv`, `scan_ndjson`: the `parquet`, `csv` and `json` features of the `polars` crate) that read only the columns and rows a query needs; ClickHouse, Spark, Trino and Impala can read files their server sees (a path on the server, not on the client)
+  - [ ] Compressed CSV files (`test_read_csv_gz`: DuckDB only; Ibis also has it on Polars, ClickHouse and Spark). arrow-csv does not decompress: a dependency (`flate2`)
+  - [ ] Reader options: a delimiter, no header line, a schema instead of inference, `union_by_name` (the first file's columns are every file's today)
+  - [ ] `read_delta` refuses partitioned tables and tables with reader features (deletion vectors, column mapping); a version or a timestamp to read (`time travel`). On DuckDB the `delta` extension (`delta_scan`) would read lazily and without the cargo feature, at the cost of installing an extension at run time
+  - [ ] The CSV tests write `diamonds.csv` from the Parquet file: download Ibis's `csv/` testing data instead
+- [x] test_uuid and test_impure: `DataType::Uuid` (text in results), `uuid()`; 13 ids as procedures (`crates/ibis-conformance/src/impure.rs`), 7 not applicable (Python `uuid.UUID` objects and UDFs)
+  - [ ] A relation that is read twice is written out twice (a self-join of a computed table computes it twice, and draws its `random()` and `uuid()` twice: `test_self_join_with_generated_keys` fails on every backend, where Ibis passes on DuckDB and Postgres). Write it once, as a common table expression: one scan instead of two where the engine materializes it
+  - [ ] MySQL and SQLite merge a derived table into the query that reads it and evaluate `random()` once per mention (`test_impure_correlated`, `test_chained_selections`). `/*+ NO_MERGE(t) */` on MySQL and a `LIMIT -1` in the derived table on SQLite keep it whole
+  - [ ] UUIDs on Polars (no type, no generator); a `uuid` column in `create_table` from Arrow data is untested on every backend; Arrow's canonical `arrow.uuid` extension type instead of text in results
 - [ ] Rest of test_array: `ibis.range` over timestamps (10 ids; needs an interval type), `test_repr_timestamp_array` (a repr test: not applicable)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)
@@ -118,6 +130,7 @@ Coverage of the Ibis suite: 1,333 of 1,719 applicable test ids (78%); per module
   - [ ] `test_order_by_no_projection` reads awards_players, not Ibis's astronauts table (not among the fixtures): load astronauts and use it
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
   - [ ] `con.sql(query, schema)` on the `Backend` trait for an explicit schema (today: `Table::sql(query, schema)` directly)
+- [ ] test_join: one id left of 85 applicable, `test_positional_join` (rows joined by position: DuckDB's `POSITIONAL JOIN`, a horizontal concat on Polars; Ibis has it on those two only)
 - [ ] TPC-DS (100 ids): Ibis's queries, like TPC-H
 - [ ] `GroupedTable.order_by().mutate()`
 - [ ] Timestamp scale in `DataType` (the schema check normalizes `timestamp(6)` away today)

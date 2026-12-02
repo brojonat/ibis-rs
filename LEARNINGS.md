@@ -1105,3 +1105,81 @@ Other things from the same batch:
 - Spark's is `VOID`, but `INSERT ... SELECT CAST(c0 AS VOID)` fails ("cannot
   cast STRING to VOID"): its loader would have to leave that cast out.
 
+## Files: writers, readers and Delta Lake
+
+- `deltalake-core` 1.1 is on arrow 59 and the workspace on arrow 60, so its
+  `RecordBatch` is another type. The batches cross as an Arrow IPC stream
+  (written by `arrow-ipc` 60, read by `deltalake_core::arrow::ipc`): a copy,
+  no `unsafe`. The C Data Interface would avoid the copy and need the `ffi`
+  feature of both arrows and a transmute.
+- `DeltaTable::write` (the documented way to write) exists only with the
+  crate's `datafusion` feature. Without it: `CreateBuilder` with the columns,
+  then `RecordBatchWriter::for_table` and `flush_and_commit`. That is two
+  commits (create, then add), which readers do not mind.
+- The crate does not compile without `rustls` or `native-tls`
+  (`compile_error!`), even for tables on the local filesystem.
+- Reading a Delta table as "the Parquet files the log lists"
+  (`get_file_uris`) is wrong for a partitioned table (the partition values
+  are in the log) and for one with deletion vectors or column mapping.
+  `read::delta` refuses those by the protocol's reader version and features.
+- `pub use parquet;` in a module that also defines `fn parquet` is E0255: a
+  crate name imports into every namespace. The re-exports are at the crate
+  root.
+- Adding the new dependencies changed the features of crates the workspace
+  already used (feature unification), and the next build recompiled
+  everything, Polars and DuckDB included: eight minutes, once.
+- arrow-json writes an object without the keys whose value is NULL unless
+  `with_explicit_nulls(true)`, and reads objects one after another, not an
+  array of them: `read::json` unpacks an array first, so it reads what
+  `write::json` writes.
+- arrow-csv: an empty field is NULL for every type, strings included, so a
+  CSV file does not tell `''` from NULL; a column with no value at all is
+  inferred as the null type (read as string here); `infer_schema(file,
+  None)` reads the whole file, which Ibis's `test_read_csv_schema` needs
+  (the last row decides a column's type).
+- DuckDB lists temporary views in `information_schema.tables`, and
+  `DROP TABLE IF EXISTS` on a view is an error ("is of type View"): the
+  tests drop what a named read left behind as a view and as a table.
+- Ibis's testing data has `csv/diamonds.csv`; `scripts/download-data.sh`
+  fetches only `parquet/`. The test_io procedures write the CSV files from
+  the Parquet ones.
+- Loading the 54,000 rows of diamonds as a memtable takes Spark and Impala
+  about 20 seconds a time; test_io and test_export together are about two
+  minutes on each of them.
+
+## UUIDs and values drawn at random
+
+- The `postgres` crate reads a `uuid` only with its `with-uuid-1` feature. A
+  `FromSql` of ten lines over the 16 raw bytes does it without (`UuidText`,
+  next to `JsonText` and `NumericText`).
+- A dialect's `literal` hook that answers for every `Value::String` hides
+  the type of a typed text literal: ClickHouse's made a UUID literal a
+  `String`. Spark, MySQL and Impala have no UUID type, so theirs is right.
+- Ibis's impure tests use `uuid().cast(str).contains("a")`. MySQL's `UUID()`
+  is version 1: the clock, plus a clock sequence and a node that stay the
+  same until the server restarts. If those 16 or so hex digits hold an `a`
+  (about two starts in three) every UUID has one and the two draws always
+  agree; otherwise they sometimes differ. A fresh container per CI run makes
+  that a coin toss, so the `[uuid]` procedures do not ask MySQL (they return
+  `Unsupported` and are marked as expected failures).
+- "Selected into a relation, a value is drawn once" holds only where the
+  engine keeps the derived table: MySQL 8.4 and SQLite merge it into the
+  query that reads it and draw again for each mention (`/*+ NO_MERGE(t) */`
+  stops MySQL; Ibis marks only SQLite). Impala draws a new `uuid()` per
+  mention, and its `rand(seed)` once per query for all mentions. ClickHouse
+  computes two calls that read alike once, so `random()` twice in one
+  select is one number.
+- `test_self_join_with_generated_keys` passes in Ibis on DuckDB and Postgres
+  because Ibis writes a relation that is read twice as one common table
+  expression, which those engines compute once. ibis-rs writes it out at
+  each place it is read: the keys are drawn twice and nothing joins.
+- `test_semi_join_topk` takes SQLite minutes (Ibis skips it there too). The
+  procedure returns `Unsupported` for SQLite instead of running.
+
+## Running the suite by hand
+
+- `pkill -f "ibis-conformance --backend sqlite"` also matches the shell that
+  runs it (the pattern is in its own command line) and kills it mid-script.
+  Kill by process id.
+- `timeout 280 bash run.sh` kills the script, not the test binary it
+  started: look for leftover `ibis-conformance` processes after a timeout.
