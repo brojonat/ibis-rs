@@ -159,6 +159,107 @@ pub trait Backend: Send + Sync {
         Err(Error::Unsupported { backend: self.name().to_string(), op: "sql over a table expression".into() })
     }
 
+    /// Parquet files as a table (Ibis `read_parquet`). A path may be a
+    /// pattern (`data/*.parquet`).
+    ///
+    /// An engine that reads files does so itself, when the table is
+    /// queried. For the others the files are read here, with ibis-core's
+    /// `parquet` feature: with a `table_name` their rows are loaded into a
+    /// table of that name, which replaces one already there, and without
+    /// one they are a table in memory ([`Table::in_memory`]), loaded for
+    /// each query that reads it.
+    fn read_parquet(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        #[cfg(feature = "parquet")]
+        return self.loaded(crate::read::load_parquet(paths)?, table_name);
+        #[cfg(not(feature = "parquet"))]
+        self.no_reader("parquet", (paths, table_name))
+    }
+
+    /// CSV files with a header line as a table (Ibis `read_csv`), on the
+    /// terms of [`Backend::read_parquet`], with ibis-core's `csv` feature.
+    /// The types of the columns are inferred.
+    fn read_csv(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        #[cfg(feature = "csv")]
+        return self.loaded(crate::read::load_csv(paths)?, table_name);
+        #[cfg(not(feature = "csv"))]
+        self.no_reader("csv", (paths, table_name))
+    }
+
+    /// Files of one JSON object per line as a table (Ibis `read_json`), on
+    /// the terms of [`Backend::read_parquet`], with ibis-core's `json`
+    /// feature. The columns and their types are inferred.
+    fn read_json(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        #[cfg(feature = "json")]
+        return self.loaded(crate::read::load_json(paths)?, table_name);
+        #[cfg(not(feature = "json"))]
+        self.no_reader("json", (paths, table_name))
+    }
+
+    /// The current version of a Delta Lake table as a table (Ibis
+    /// `read_delta`), on the terms of [`Backend::read_parquet`], with
+    /// ibis-core's `delta` feature. See [`crate::read::delta`] for the
+    /// tables it refuses.
+    fn read_delta(&self, path: &str, table_name: Option<&str>) -> Result<Table> {
+        #[cfg(feature = "delta")]
+        return self.loaded(crate::read::load_delta(path)?, table_name);
+        #[cfg(not(feature = "delta"))]
+        self.no_reader("delta", (&[path], table_name))
+    }
+
+    /// What a reader read, as a table of this backend.
+    #[doc(hidden)]
+    fn loaded(&self, (schema, data): (Schema, Vec<RecordBatch>), table_name: Option<&str>) -> Result<Table> {
+        let Some(name) = table_name else {
+            return Table::in_memory(schema, data);
+        };
+        self.create_table_with(name, &schema, &data, CreateOptions::REPLACE)?;
+        self.table(name)
+    }
+
+    #[doc(hidden)]
+    fn no_reader(&self, format: &str, _unused: (&[&str], Option<&str>)) -> Result<Table> {
+        let op = format!("read_{format} (ibis-core is built without its `{format}` feature)");
+        Err(Error::Unsupported { backend: self.name().to_string(), op })
+    }
+
+    /// Run the query and write its result as one Parquet file (Ibis
+    /// `to_parquet`). For other writer properties, pass the result of
+    /// `execute` to [`crate::write::parquet`].
+    #[cfg(feature = "parquet")]
+    fn to_parquet(&self, table: &Table, path: &std::path::Path) -> Result<()> {
+        crate::write::parquet(path, table.schema(), &self.execute(table)?, Default::default())
+    }
+
+    /// Run the query and write its result as a directory of Parquet files
+    /// of at most `max_rows_per_file` rows each (Ibis `to_parquet_dir`).
+    #[cfg(feature = "parquet")]
+    fn to_parquet_dir(&self, table: &Table, dir: &std::path::Path, max_rows_per_file: usize) -> Result<()> {
+        let batches = self.execute(table)?;
+        crate::write::parquet_dir(dir, table.schema(), &batches, max_rows_per_file, Default::default())
+    }
+
+    /// Run the query and write its result as a CSV file with a header line
+    /// (Ibis `to_csv`). For another delimiter, pass the result of `execute`
+    /// to [`crate::write::csv`].
+    #[cfg(feature = "csv")]
+    fn to_csv(&self, table: &Table, path: &std::path::Path) -> Result<()> {
+        crate::write::csv(path, table.schema(), &self.execute(table)?, Default::default())
+    }
+
+    /// Run the query and write its result as a JSON array of one object
+    /// per row (Ibis `to_json`).
+    #[cfg(feature = "json")]
+    fn to_json(&self, table: &Table, path: &std::path::Path) -> Result<()> {
+        crate::write::json(path, &self.execute(table)?)
+    }
+
+    /// Run the query and write its result as a new Delta Lake table (Ibis
+    /// `to_delta`).
+    #[cfg(feature = "delta")]
+    fn to_delta(&self, table: &Table, path: &std::path::Path) -> Result<()> {
+        crate::write::delta(path, table.schema(), &self.execute(table)?)
+    }
+
     #[doc(hidden)]
     fn unsupported(&self, op: &str) -> Result<()> {
         Err(Error::Unsupported { backend: self.name().to_string(), op: op.to_string() })

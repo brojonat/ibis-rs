@@ -8,8 +8,17 @@ pub mod convert;
 pub mod datatypes;
 pub mod error;
 pub mod expr;
+pub mod read;
 pub mod table;
 pub mod value;
+#[cfg(any(feature = "parquet", feature = "csv", feature = "json", feature = "delta"))]
+pub mod write;
+
+// the crates whose option types the writers take
+#[cfg(feature = "csv")]
+pub use arrow_csv;
+#[cfg(feature = "parquet")]
+pub use parquet;
 
 pub use backend::{Backend, CreateOptions, scratch_name};
 pub use datatypes::{DataType, Field, IntervalUnit, Schema};
@@ -28,7 +37,7 @@ pub mod prelude {
     pub use crate::expr::{
         Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, desc, e, greatest, interval,
         least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, timestamp,
-        timestamp_from_ymdhms, today,
+        timestamp_from_ymdhms, today, uuid,
     };
     pub use crate::table::{How, JoinKind, Keep, Table, memtable};
     pub use crate::value::Value;

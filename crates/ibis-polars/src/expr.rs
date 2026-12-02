@@ -383,6 +383,7 @@ impl Tx<'_> {
             }
             BitwiseNot => (pl::lit(-1) - x).cast(t),
             Random => return unsupported("random"),
+            Uuid => return unsupported("uuid"),
             Clip => {
                 let mut s = x;
                 if !is_null_lit(&args[1]) {

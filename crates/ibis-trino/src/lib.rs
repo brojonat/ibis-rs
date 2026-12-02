@@ -115,6 +115,7 @@ fn parse_type(name: &str) -> DataType {
         "double" => DataType::Float64,
         "date" => DataType::Date,
         "varbinary" => DataType::Binary,
+        "uuid" => DataType::Uuid,
         "unknown" => DataType::Null,
         _ => {
             if let Some(args) = name.strip_prefix("decimal(").and_then(|s| s.strip_suffix(')'))

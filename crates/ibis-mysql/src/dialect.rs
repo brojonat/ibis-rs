@@ -37,6 +37,8 @@ impl Dialect for MySqlDialect {
             DataType::UInt64 => "BIGINT UNSIGNED".into(),
             DataType::Float32 => "FLOAT".into(),
             DataType::String => "TEXT".into(),
+            // no UUID type: the 36 characters of one
+            DataType::Uuid => "CHAR(36)".into(),
             // DATETIME is the zone-less type; TIMESTAMP is stored in UTC
             DataType::Timestamp { tz: None } => "DATETIME(6)".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP(6)".into(),
@@ -53,7 +55,7 @@ impl Dialect for MySqlDialect {
             DataType::Float32 => "FLOAT".into(),
             DataType::Float64 => "DOUBLE".into(),
             DataType::Decimal { precision, scale } => format!("DECIMAL({precision}, {scale})"),
-            DataType::String => "CHAR".into(),
+            DataType::String | DataType::Uuid => "CHAR".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Date => "DATE".into(),
             DataType::Timestamp { .. } => "DATETIME(6)".into(),

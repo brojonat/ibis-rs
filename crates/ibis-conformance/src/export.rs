@@ -9,15 +9,24 @@
 //!
 //! Where Python has a table, a column and a scalar, ibis-rs has a table
 //! with all columns, with one column, and with one row and one column.
+//!
+//! The `to_parquet`, `to_csv`, `to_json` and `to_delta` tests write into a
+//! directory of their own under the system's temporary one and read the
+//! files back with the Arrow crates, not with a backend; the Delta Lake
+//! table is read back with `read_delta`, as in Ibis.
+
+use std::path::Path;
+use std::sync::Arc;
 
 use arrow_array::RecordBatch;
 use arrow_schema::{DataType as Arrow, TimeUnit};
 use ibis_core::convert::{batch_to_rows, rows_to_batch};
+use ibis_core::parquet::file::properties::{WriterProperties, WriterVersion};
 use ibis_core::prelude::*;
-use ibis_core::{Result, Value};
+use ibis_core::{Error, Result, Value, write};
 
-use crate::Target;
-use crate::client::{ClientCase, case, check};
+use crate::client::{ClientCase, case, check, rows};
+use crate::{Target, read_parquet};
 
 fn test(id: &str, run: impl Fn(&dyn Backend, &Target) -> Result<()> + Send + Sync + 'static) -> ClientCase {
     let mut c = case(id, run);
@@ -52,8 +61,187 @@ fn scalar(batches: &[RecordBatch]) -> Result<Value> {
     }
 }
 
-pub(crate) fn cases() -> Vec<ClientCase> {
+/// A failure of the test's own reading and writing of files.
+pub(crate) fn io<E: std::fmt::Display>(err: E) -> Error {
+    Error::Other(err.to_string())
+}
+
+/// Run a test with a new directory for its files, which goes when it is done.
+pub(crate) fn with_dir(run: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let dir = std::env::temp_dir().join(ibis_core::scratch_name("export"));
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let out = run(&dir);
+    std::fs::remove_dir_all(&dir).map_err(io)?;
+    out
+}
+
+pub(crate) fn all_rows(batches: &[RecordBatch]) -> Result<Vec<Vec<Value>>> {
+    Ok(batches.iter().map(batch_to_rows).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
+}
+
+/// Rows in an order of their own: a file and a second run of the query
+/// that wrote it are compared as sets of rows.
+fn sorted(mut rows: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+    rows.sort_by_cached_key(|row| format!("{row:?}"));
+    rows
+}
+
+fn check_same(file: &str, got: Vec<Vec<Value>>, want: Vec<Vec<Value>>) -> Result<()> {
+    let (got, want) = (sorted(got), sorted(want));
+    let differs = || got.iter().zip(&want).find(|(g, w)| g != w);
+    check(got == want, || {
+        format!("{file}: {} rows written, {} in the result; first difference {:?}", got.len(), want.len(), differs())
+    })
+}
+
+/// The four columns Ibis's CSV tests keep.
+fn csv_columns(t: &Table) -> Result<Table> {
+    t.select(["playerID", "awardID", "yearID", "lgID"])
+}
+
+/// The rows of a CSV file with a header line, read as `schema`.
+fn csv_rows(path: &Path, schema: &Schema, delimiter: u8) -> Result<Vec<Vec<Value>>> {
+    let reader = arrow_csv::ReaderBuilder::new(Arc::new(schema.to_arrow()))
+        .with_header(true)
+        .with_delimiter(delimiter)
+        .build(std::fs::File::open(path).map_err(io)?)?;
+    all_rows(&reader.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// In a CSV file an empty string and a NULL are the same empty field.
+fn empty_is_null(rows: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+    let null = |v: Value| if v == Value::String(String::new()) { Value::Null } else { v };
+    rows.into_iter().map(|row| row.into_iter().map(null).collect()).collect()
+}
+
+/// The tests of `to_parquet`, `to_csv`, `to_json` and `to_delta`.
+fn files() -> Vec<ClientCase> {
     let mut v = vec![];
+    v.push(test("test_table_to_parquet", |b, target| {
+        with_dir(|dir| {
+            let (t, out) = (&target.fx.awards_players, dir.join("out.parquet"));
+            b.to_parquet(t, &out)?;
+            check_same("out.parquet", all_rows(&read_parquet(&out)?)?, rows(b, t)?)
+        })
+    }));
+    // 6,078 rows in files of at most 3,000
+    v.push(test("test_table_to_parquet_dir", |b, target| {
+        with_dir(|dir| {
+            let (t, out) = (&target.fx.awards_players, dir.join("out"));
+            b.to_parquet_dir(t, &out, 3000)?;
+            let mut names: Vec<String> = std::fs::read_dir(&out)
+                .map_err(io)?
+                .map(|entry| Ok(entry.map_err(io)?.file_name().to_string_lossy().into_owned()))
+                .collect::<Result<_>>()?;
+            names.sort();
+            let want = ["part-0.parquet", "part-1.parquet", "part-2.parquet"];
+            check(names == want, || format!("want the files {want:?}, got {names:?}"))?;
+            let mut got = vec![];
+            for name in &names {
+                let part = all_rows(&read_parquet(&out.join(name))?)?;
+                check(part.len() <= 3000, || format!("{name} has {} rows", part.len()))?;
+                got.extend(part);
+            }
+            check_same("out", got, rows(b, t)?)
+        })
+    }));
+    // Writer options are the parquet crate's own, here the format version
+    // (the crate writes 1.0 or 2.0, where pyarrow also has 2.4 and 2.6).
+    for (id, version, number) in [("1.0", WriterVersion::PARQUET_1_0, 1), ("2.6", WriterVersion::PARQUET_2_0, 2)] {
+        v.push(test(&format!("test_table_to_parquet_writer_kwargs[{id}]"), move |b, target| {
+            with_dir(|dir| {
+                let (t, out) = (&target.fx.awards_players, dir.join("out.parquet"));
+                let properties = WriterProperties::builder().set_writer_version(version).build();
+                write::parquet(&out, t.schema(), &b.execute(t)?, properties)?;
+                check_same("out.parquet", all_rows(&read_parquet(&out)?)?, rows(b, t)?)?;
+                let file = std::fs::File::open(&out).map_err(io)?;
+                let metadata = ibis_core::parquet::file::metadata::ParquetMetaDataReader::new()
+                    .parse_and_finish(&file)
+                    .map_err(io)?;
+                let got = metadata.file_metadata().version();
+                check(got == number, || format!("want format version {number}, got {got}"))
+            })
+        }));
+    }
+    for ftype in ["csv", "parquet"] {
+        v.push(test(&format!("test_memtable_to_file[{ftype}]"), move |b, _| {
+            with_dir(|dir| {
+                let t = Table::from_rows(&["col"], &[vec![1.into()], vec![2.into()], vec![3.into()], vec![4.into()]])?;
+                let out = dir.join(format!("memtable.{ftype}"));
+                match ftype {
+                    "csv" => b.to_csv(&t, &out)?,
+                    _ => b.to_parquet(&t, &out)?,
+                }
+                check(out.is_file(), || format!("{} was not written", out.display()))
+            })
+        }));
+    }
+    v.push(test("test_table_to_csv", |b, target| {
+        with_dir(|dir| {
+            let (t, out) = (csv_columns(&target.fx.awards_players)?, dir.join("out.csv"));
+            b.to_csv(&t, &out)?;
+            check_same("out.csv", csv_rows(&out, t.schema(), b',')?, empty_is_null(rows(b, &t)?))
+        })
+    }));
+    // every row as an object of its columns, NULLs included
+    v.push(test("test_to_json", |b, target| {
+        with_dir(|dir| {
+            let (t, out) = (&target.fx.awards_players, dir.join("out.json"));
+            b.to_json(t, &out)?;
+            let text = std::fs::read_to_string(&out).map_err(io)?;
+            let records: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(&text).map_err(io)?;
+            let value = |x: &serde_json::Value| match x {
+                serde_json::Value::Null => Ok(Value::Null),
+                serde_json::Value::String(s) => Ok(Value::String(s.clone())),
+                serde_json::Value::Number(n) if n.is_i64() => Ok(Value::Int(n.as_i64().unwrap_or_default())),
+                other => Err(Error::Other(format!("check failed: out.json has the value {other}"))),
+            };
+            let mut got = vec![];
+            for record in &records {
+                let row: Result<Vec<Value>> = t
+                    .schema()
+                    .names()
+                    .map(|name| {
+                        let x = record.get(name);
+                        x.map_or_else(|| Err(Error::Other(format!("check failed: a row without {name}"))), value)
+                    })
+                    .collect();
+                got.push(row?);
+            }
+            check_same("out.json", got, rows(b, t)?)
+        })
+    }));
+    // writer options are arrow-csv's own, here the delimiter
+    for (id, delimiter) in [("semicolon", b';'), ("tab", b'\t')] {
+        v.push(test(&format!("test_table_to_csv_writer_kwargs[{id}]"), move |b, target| {
+            with_dir(|dir| {
+                let (t, out) = (csv_columns(&target.fx.awards_players)?, dir.join("out.csv"));
+                let options = ibis_core::arrow_csv::WriterBuilder::new().with_delimiter(delimiter);
+                write::csv(&out, t.schema(), &b.execute(&t)?, options)?;
+                let text = std::fs::read_to_string(&out).map_err(io)?;
+                let header: Vec<&str> = text.lines().next().unwrap_or_default().split(delimiter as char).collect();
+                let want: Vec<&str> = t.schema().names().collect();
+                check(header == want, || format!("want the header {want:?}, got {header:?}"))?;
+                check_same("out.csv", csv_rows(&out, t.schema(), delimiter)?, empty_is_null(rows(b, &t)?))
+            })
+        }));
+    }
+    // Ibis takes `alltypes.head()`; here the five rows are the first five
+    // by id, so that the query run for the table and the one run for the
+    // comparison return the same rows.
+    v.push(test("test_roundtrip_delta", |b, target| {
+        with_dir(|dir| {
+            let (t, out) = (target.fx.alltypes.order_by(["id"])?.limit(5, 0), dir.join("test.delta"));
+            b.to_delta(&t, &out)?;
+            let read = b.read_delta(&out.to_string_lossy(), None)?;
+            check_same("test.delta", rows(b, &read)?, rows(b, &t)?)
+        })
+    }));
+    v
+}
+
+pub(crate) fn cases() -> Vec<ClientCase> {
+    let mut v = files();
     let deadbeef = |t: &Table| t.filter([col("awardID").eq(lit("DEADBEEF"))]);
 
     // A table and one of its columns, with a limit of 42 rows and without.

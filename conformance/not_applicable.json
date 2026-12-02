@@ -68,5 +68,13 @@
   "test_export::test_table_to_polars": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
   "test_export::test_column_to_memory[polars-limit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
   "test_export::test_column_to_memory[polars-nolimit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
-  "test_export::test_scalar_to_memory[polars-nolimit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported."
+  "test_export::test_scalar_to_memory[polars-nolimit]": "Tests conversion of a result to a Python Polars frame, series or scalar. An ibis-rs result is Arrow record batches; the [pyarrow-*] ids of the same tests are ported.",
+  "test_join::test_complex_join_agg": "Snapshot test of the SQL text Ibis generates. ibis-rs writes its own SQL and is checked on results instead.",
+  "test_uuid::test_uuid_literal[literal_uuid_typed]": "Starts from a Python `uuid.UUID` object. In ibis-rs a UUID is written as text; the [literal_str] and [uuid_str] ids of the same test are ported.",
+  "test_uuid::test_uuid_literal[literal_uuid_untyped]": "Starts from a Python `uuid.UUID` object. In ibis-rs a UUID is written as text; the [literal_str] and [uuid_str] ids of the same test are ported.",
+  "test_uuid::test_uuid_literal[uuid_uuid]": "Starts from a Python `uuid.UUID` object. In ibis-rs a UUID is written as text; the [literal_str] and [uuid_str] ids of the same test are ported.",
+  "test_impure::test_impure_correlated[udf]": "Tests UDFs written as Python functions.",
+  "test_impure::test_chained_selections[udf]": "Tests UDFs written as Python functions.",
+  "test_impure::test_impure_uncorrelated_different_id[udf]": "Tests UDFs written as Python functions.",
+  "test_impure::test_impure_uncorrelated_same_id[udf]": "Tests UDFs written as Python functions."
 }

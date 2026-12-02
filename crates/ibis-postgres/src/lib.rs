@@ -105,6 +105,7 @@ impl Dialect for PostgresDialect {
             // in UTC, whatever zone the session is in
             Func::Now => Some("(NOW() AT TIME ZONE 'UTC')".into()),
             Func::Today => Some("CAST(NOW() AT TIME ZONE 'UTC' AS DATE)".into()),
+            Func::Uuid => Some("GEN_RANDOM_UUID()".into()),
             Func::StringToTimestamp | Func::StringToDate => {
                 let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
                     return Err(Error::Unsupported {
@@ -407,6 +408,7 @@ fn parse_type(name: &str, precision: Option<i32>, scale: Option<i32>) -> DataTyp
         "timestamp without time zone" => DataType::Timestamp { tz: None },
         "timestamp with time zone" => DataType::Timestamp { tz: Some("UTC".into()) },
         "bytea" => DataType::Binary,
+        "uuid" => DataType::Uuid,
         _ => DataType::String,
     }
 }
@@ -510,6 +512,7 @@ fn cell(row: &Row, i: usize) -> Result<Value> {
             get::<chrono::DateTime<chrono::Utc>>(row, i)?.map(|t| Value::Timestamp(t.timestamp_micros()))
         }
         Type::JSONB | Type::JSON => get::<JsonText>(row, i)?.map(|j| Value::String(j.0)),
+        Type::UUID => get::<UuidText>(row, i)?.map(|u| Value::String(u.0)),
         ref other => match other.kind() {
             Kind::Array(item) => array_cell(row, i, item)?,
             _ => {
@@ -544,6 +547,7 @@ fn array_cell(row: &Row, i: usize, item: &Type) -> Result<Option<Value>> {
         Type::TIMESTAMP => items(row, i, |t: NaiveDateTime| Value::Timestamp(t.and_utc().timestamp_micros())),
         Type::TIMESTAMPTZ => items(row, i, |t: chrono::DateTime<chrono::Utc>| Value::Timestamp(t.timestamp_micros())),
         Type::JSONB | Type::JSON => items(row, i, |j: JsonText| Value::String(j.0)),
+        Type::UUID => items(row, i, |u: UuidText| Value::String(u.0)),
         ref other => {
             Err(Error::Unsupported { backend: "postgres".into(), op: format!("result column of type {other}[]") })
         }
@@ -561,6 +565,24 @@ impl<'a> FromSql<'a> for JsonText {
 
     fn accepts(ty: &Type) -> bool {
         matches!(*ty, Type::JSONB | Type::JSON)
+    }
+}
+
+/// A UUID, sent as its 16 bytes, as text: `08f48812-7948-4718-96c7-27fa6a398db6`.
+struct UuidText(String);
+
+impl<'a> FromSql<'a> for UuidText {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> std::result::Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        if raw.len() != 16 {
+            return Err(format!("a uuid of {} bytes", raw.len()).into());
+        }
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let parts = [hex(&raw[..4]), hex(&raw[4..6]), hex(&raw[6..8]), hex(&raw[8..10]), hex(&raw[10..])];
+        Ok(UuidText(parts.join("-")))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::UUID
     }
 }
 

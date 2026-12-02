@@ -579,6 +579,28 @@ pub fn all() -> Vec<ClientCase> {
         c.module = "test_join";
         v.push(c);
     }
+    // The rows of batting whose year is among the five with the most
+    // rows, joined on with awards_players. Ibis spells the semi join three
+    // ways (`semi_join`, `how="left_semi"`, `how="semi"`); ibis-rs has
+    // `JoinKind::Semi`. Ibis skips SQLite, for the time the query takes
+    // (minutes); it is not asked here either.
+    for id in ["method", "how_left_semi", "how_semi"] {
+        let mut c = case(&format!("test_semi_join_topk[{id}]"), |b, target| {
+            if b.name() == "sqlite" {
+                return Err(Error::Unsupported {
+                    backend: "sqlite".into(),
+                    op: "this query in reasonable time".into(),
+                });
+            }
+            let batting = target.fx.batting.mutate([col("yearID").name("year")])?;
+            let left = batting.join(&batting.topk("year", 5)?, ["year"], JoinKind::Semi)?.select(["year", "RBI"])?;
+            let joined = left.join(&target.fx.awards_players, [("year", "yearID")], JoinKind::Inner)?;
+            let got = rows(b, &joined.limit(5, 0))?;
+            check(!got.is_empty(), || "no rows".into())
+        });
+        c.module = "test_join";
+        v.push(c.notimpl(&["sqlite"]));
+    }
     // ibis/backends/tests/test_api.py: what a connection says of itself.
     let api = |id: &str, run: Run| ClientCase { module: "test_api", id: id.into(), run, notimpl: vec![] };
     v.push(api(
@@ -636,6 +658,8 @@ pub fn all() -> Vec<ClientCase> {
     v.extend(crate::engine::cases());
     v.extend(crate::frames::cases());
     v.extend(crate::export::cases());
+    v.extend(crate::io::cases());
+    v.extend(crate::impure::cases());
     v
 }
 

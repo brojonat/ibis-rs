@@ -102,6 +102,7 @@ impl Dialect for ClickHouseDialect {
             DataType::Float64 => "Float64".into(),
             DataType::Decimal { precision, scale } => format!("Decimal({precision}, {scale})"),
             DataType::String | DataType::Binary => "String".into(),
+            DataType::Uuid => "UUID".into(),
             // Date only reaches back to 1970
             DataType::Date => "Date32".into(),
             DataType::Timestamp { tz: None } => "DateTime64(6)".into(),
@@ -112,8 +113,10 @@ impl Dialect for ClickHouseDialect {
         Ok(format!("Nullable({name})"))
     }
 
-    fn literal(&self, v: &Value, _t: &DataType) -> Result<Option<String>> {
+    fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
         Ok(match v {
+            // the default spelling: a cast to the type
+            Value::String(_) if *t == DataType::Uuid => None,
             Value::String(s) => Some(quote_str(s)),
             Value::Date(days) => Some(format!("toDate32('{}')", format_date(*days))),
             Value::Timestamp(us) => Some(format!("toDateTime64('{}', 6)", format_timestamp(*us))),
@@ -200,6 +203,7 @@ impl Dialect for ClickHouseDialect {
             }
             Func::BitwiseNot => Some(format!("bitNot({})", a(0)?)),
             Func::Random => Some("randCanonical()".into()),
+            Func::Uuid => Some("generateUUIDv4()".into()),
             Func::Strip => Some(format!("TRIM(BOTH {} FROM {})", c.whitespace()?, a(0)?)),
             Func::LStrip => Some(format!("TRIM(LEADING {} FROM {})", c.whitespace()?, a(0)?)),
             Func::RStrip => Some(format!("TRIM(TRAILING {} FROM {})", c.whitespace()?, a(0)?)),

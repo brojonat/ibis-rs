@@ -79,7 +79,7 @@ impl Dialect for ImpalaDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String => "STRING".into(),
+            DataType::String | DataType::Uuid => "STRING".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { .. } => "TIMESTAMP".into(),
             t => ibis_sql::default_type_name("impala", t)?,

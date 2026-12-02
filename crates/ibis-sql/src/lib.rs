@@ -177,6 +177,15 @@ mod tests {
     }
 
     #[test]
+    fn a_uuid_is_text_cast_to_the_type() {
+        let id = "08f48812-7948-4718-96c7-27fa6a398db6";
+        let q = t().select([lit_as(id, DataType::Uuid).name("given"), uuid().name("drawn")]).unwrap();
+        assert_eq!(sql(&q), format!(r#"SELECT CAST('{id}' AS UUID) AS "given", UUID() AS "drawn" FROM "t" AS t0"#));
+        // in a result it is a string column
+        assert_eq!(q.schema().to_arrow().field(0).data_type().to_string(), "Utf8");
+    }
+
+    #[test]
     fn intersect_all_numbers_the_duplicates_on_each_side() {
         let q = t().intersect(&t(), false).unwrap();
         assert_eq!(sql(&q), r#"SELECT * FROM (SELECT * FROM "t" AS t0 INTERSECT ALL SELECT * FROM "t" AS t1) AS t2"#);

@@ -83,6 +83,10 @@ pub enum DataType {
     },
     String,
     Binary,
+    /// A universally unique identifier (Ibis `uuid`). Its values are text
+    /// in the form `08f48812-7948-4718-96c7-27fa6a398db6`: a column of
+    /// them in a result is an Arrow string column.
+    Uuid,
     Date,
     /// Timestamp without (or with) a time zone. Values are microseconds.
     Timestamp {
@@ -267,7 +271,7 @@ impl DataType {
             Float32 => ArrowType::Float32,
             Float64 => ArrowType::Float64,
             Decimal { precision, scale } => ArrowType::Decimal128(*precision, *scale),
-            String => ArrowType::Utf8,
+            String | Uuid => ArrowType::Utf8,
             Binary => ArrowType::Binary,
             Date => ArrowType::Date32,
             Timestamp { tz } => ArrowType::Timestamp(TimeUnit::Microsecond, tz.as_deref().map(Into::into)),
@@ -356,6 +360,7 @@ impl fmt::Display for DataType {
             Decimal { precision, scale } => return write!(f, "decimal({precision}, {scale})"),
             String => "string",
             Binary => "binary",
+            Uuid => "uuid",
             Date => "date",
             Timestamp { tz: None } => "timestamp",
             Timestamp { tz: Some(tz) } => return write!(f, "timestamp('{tz}')"),

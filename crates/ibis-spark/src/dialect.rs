@@ -71,7 +71,7 @@ impl Dialect for SparkDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String => "STRING".into(),
+            DataType::String | DataType::Uuid => "STRING".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { tz: None } => "TIMESTAMP_NTZ".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP".into(),

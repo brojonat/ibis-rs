@@ -274,6 +274,7 @@ pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {
         Decimal { precision, scale } => format!("DECIMAL({precision}, {scale})"),
         String => "VARCHAR".into(),
         Binary => "BLOB".into(),
+        Uuid => "UUID".into(),
         Date => "DATE".into(),
         Timestamp { tz: None } => "TIMESTAMP".into(),
         Timestamp { tz: Some(_) } => {

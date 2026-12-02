@@ -121,6 +121,24 @@ impl DuckDb {
         Ok((batches, stmt.schema()))
     }
 
+    /// Files as a temporary view over one of DuckDB's table functions: the
+    /// engine reads them when the view is queried, and only the columns
+    /// and row groups the query needs.
+    fn read_files(&self, function: &str, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        if paths.is_empty() {
+            return Err(Error::Invalid("no path to read".into()));
+        }
+        let name = table_name.map_or_else(|| ibis_core::scratch_name(function), str::to_string);
+        let files: Vec<String> =
+            paths.iter().map(|path| ibis_sql::compiler::quote_str(ibis_core::read::strip_scheme(path))).collect();
+        self.execute_batch(&format!(
+            "CREATE OR REPLACE TEMPORARY VIEW {} AS SELECT * FROM {function}([{}])",
+            self.dialect.quote_ident(&name),
+            files.join(", ")
+        ))?;
+        self.table(&name)
+    }
+
     /// Run one or more statements that return no rows.
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         self.conn.lock().unwrap().execute_batch(sql).map_err(|e| exec_err(sql, e))
@@ -190,6 +208,18 @@ impl Backend for DuckDb {
             }
         }
         Ok(Table::named(name, schema))
+    }
+
+    fn read_parquet(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        self.read_files("read_parquet", paths, table_name)
+    }
+
+    fn read_csv(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        self.read_files("read_csv", paths, table_name)
+    }
+
+    fn read_json(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
+        self.read_files("read_json", paths, table_name)
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {

@@ -1002,6 +1002,9 @@ impl ExprCompiler<'_> {
                 },
                 self.d.cast_type_name(&DataType::Float64)?
             ),
+            Value::String(s) if *t == DataType::Uuid => {
+                format!("CAST({} AS {})", quote_str(s), self.d.cast_type_name(t)?)
+            }
             Value::String(s) => quote_str(s),
             Value::Binary(_) => return unsupported(self.d, "binary literal"),
             Value::Date(days) => format!("DATE '{}'", ibis_core::convert::format_date(*days)),
@@ -1239,6 +1242,7 @@ impl ExprCompiler<'_> {
             BitwiseRightShift => format!("({} >> {})", bigint(x)?, a[1]),
             BitwiseNot => format!("(~{x})"),
             Random => "RANDOM()".into(),
+            Uuid => "UUID()".into(),
             IdenticalTo => format!("({x} IS NOT DISTINCT FROM {})", a[1]),
             TryCast => {
                 let t = ibis_core::expr::type_arg(&args[1])?;

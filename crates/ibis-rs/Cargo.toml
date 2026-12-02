@@ -27,6 +27,12 @@ mysql = ["dep:ibis-mysql"]
 trino = ["dep:ibis-trino"]
 spark = ["dep:ibis-spark"]
 impala = ["dep:ibis-impala"]
+# Results written to files (`Backend::to_parquet` and the rest, `ibis_rs::write`).
+parquet = ["ibis-core/parquet"]
+csv = ["ibis-core/csv"]
+json = ["ibis-core/json"]
+# Delta Lake brings its own dependencies, tokio and a second arrow among them.
+delta = ["ibis-core/delta"]
 
 [dependencies]
 ibis-core.workspace = true

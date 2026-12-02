@@ -9,9 +9,26 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+# Results written to files (`ibis_core::write`, `Backend::to_*`), one feature
+# per format; none is on by default.
+[features]
+parquet = ["dep:parquet"]
+csv = ["dep:arrow-csv"]
+json = ["dep:arrow-json", "dep:serde_json"]
+# Pulls in Delta Lake's own dependencies, tokio and a second arrow among
+# them. A Delta Lake table's data is Parquet files, hence `parquet`.
+delta = ["parquet", "dep:deltalake-core", "dep:arrow-ipc", "dep:tokio"]
+
 [dependencies]
 arrow-array.workspace = true
 arrow-buffer.workspace = true
 arrow-schema.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
+parquet = { workspace = true, optional = true }
+arrow-csv = { workspace = true, optional = true }
+arrow-json = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+arrow-ipc = { workspace = true, optional = true }
+deltalake-core = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }

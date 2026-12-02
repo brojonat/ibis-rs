@@ -79,7 +79,8 @@ pub(crate) fn to_pl(t: &DataType) -> pl::DataType {
         DataType::Float32 => P::Float32,
         DataType::Float64 => P::Float64,
         DataType::Decimal { precision, scale } => P::Decimal(*precision as usize, (*scale).max(0) as usize),
-        DataType::String => P::String,
+        // no UUID type: the text of one
+        DataType::String | DataType::Uuid => P::String,
         DataType::Binary => P::Binary,
         DataType::Date => P::Date,
         DataType::Timestamp { tz } => P::Datetime(

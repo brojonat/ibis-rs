@@ -282,6 +282,8 @@ pub enum Func {
     BitwiseNot,
     /// A float in `[0, 1)`, another for each row (Ibis `ibis.random()`).
     Random,
+    /// A new random (version 4) UUID.
+    Uuid,
     /// `(string, from, to)`: each character of `from` replaced by the one
     /// at its place in `to`.
     Translate,
@@ -589,6 +591,12 @@ pub fn param(dtype: DataType) -> Expr {
 /// A random float in `[0, 1)`, drawn again for each row (Ibis `ibis.random()`).
 pub fn random() -> Expr {
     func(Func::Random, vec![])
+}
+
+/// A new random UUID, drawn again for each row (Ibis `ibis.uuid()`). For
+/// a given one, `lit_as("08f48812-...", DataType::Uuid)`.
+pub fn uuid() -> Expr {
+    func(Func::Uuid, vec![])
 }
 
 /// A date from year, month and day expressions (Ibis `ibis.date(y, m, d)`).
@@ -2552,6 +2560,7 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
         }
         Random => T::Float64,
+        Uuid => T::Uuid,
         IdenticalTo => T::Boolean,
         // typed from its argument, where the expression is at hand (`Expr::dtype`)
         TryCast => return invalid("try_cast is typed by the type it names"),

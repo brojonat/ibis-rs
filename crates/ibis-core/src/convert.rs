@@ -161,7 +161,7 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
             let a = build!(Decimal128Builder, |v| as_f64(v).map(|f| (f * mul).round() as i128));
             Arc::new(a.as_primitive::<Decimal128Type>().clone().with_precision_and_scale(*precision, *scale)?)
         }
-        DataType::String => build!(StringBuilder, as_string),
+        DataType::String | DataType::Uuid => build!(StringBuilder, as_string),
         DataType::Binary => build!(BinaryBuilder, |v: &Value| match v {
             Value::Binary(b) => Some(b.clone()),
             Value::String(s) => Some(s.as_bytes().to_vec()),

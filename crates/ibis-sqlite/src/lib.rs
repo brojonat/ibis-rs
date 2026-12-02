@@ -57,7 +57,7 @@ impl Dialect for SqliteDialect {
         Ok(match t {
             DataType::Float64 => "DOUBLE".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String => "TEXT".into(),
+            DataType::String | DataType::Uuid => "TEXT".into(),
             DataType::Timestamp { .. } => "TIMESTAMP".into(),
             t if t.is_integer() || matches!(t, DataType::Boolean | DataType::Date | DataType::Binary) => {
                 ibis_sql::default_type_name("sqlite", t)?
@@ -184,6 +184,14 @@ impl Dialect for SqliteDialect {
             }
             Func::BitwiseLeftShift => Some(format!("({} << {})", a(0)?, a(1)?)),
             Func::BitwiseRightShift => Some(format!("({} >> {})", a(0)?, a(1)?)),
+            // No UUID function: 122 random bits as hex, with the version (4)
+            // and the variant (8, 9, a or b) where a random UUID has them.
+            Func::Uuid => Some(
+                "LOWER(PRINTF('%s-%s-4%s-%s%s-%s', HEX(RANDOMBLOB(4)), HEX(RANDOMBLOB(2)), \
+                 SUBSTR(HEX(RANDOMBLOB(2)), 2), SUBSTR('89ab', 1 + ABS(RANDOM() % 4), 1), \
+                 SUBSTR(HEX(RANDOMBLOB(2)), 2), HEX(RANDOMBLOB(6))))"
+                    .into(),
+            ),
             // RANDOM() is any int64: 53 of its bits make a float in [0, 1)
             Func::Random => Some("((RANDOM() & 9007199254740991) / 9007199254740992.0)".into()),
             // no GREATEST: the scalar MAX. A longer string is left whole.

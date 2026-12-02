@@ -13,7 +13,8 @@ default = ["bundled-duckdb"]
 bundled-duckdb = ["ibis-duckdb/bundled"]
 
 [dependencies]
-ibis-core.workspace = true
+# the file writers, for test_export
+ibis-core = { workspace = true, features = ["parquet", "csv", "json", "delta"] }
 ibis-duckdb.workspace = true
 ibis-sqlite.workspace = true
 ibis-postgres.workspace = true
@@ -26,4 +27,6 @@ ibis-impala.workspace = true
 arrow-array.workspace = true
 arrow-schema.workspace = true
 parquet.workspace = true
+# to read back what the writers wrote
+arrow-csv.workspace = true
 serde_json.workspace = true

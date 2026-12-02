@@ -19,6 +19,14 @@ arrow-array = "60.1"
 arrow-buffer = "60.1"
 arrow-schema = "60.1"
 parquet = { version = "60.1", default-features = false, features = ["arrow", "snap", "zstd"] }
+# the file writers of ibis-core, each behind a feature of its own
+arrow-csv = "60.1"
+arrow-json = "60.1"
+arrow-ipc = "60.1"
+# Delta Lake is on arrow 59: ibis-core hands it batches as an Arrow IPC stream.
+# Its default feature (`rustls`) stays on: the crate does not build without TLS.
+deltalake-core = "1.1"
+tokio = { version = "1", features = ["rt"] }
 # `bundled` (compile DuckDB from source) is ibis-duckdb's default feature, not set here
 duckdb = { version = "1.20000.1", features = ["appender-arrow"] }
 rusqlite = { version = "0.42", features = ["bundled", "functions"] }
