@@ -601,6 +601,78 @@ pub fn all() -> Vec<ClientCase> {
         c.module = "test_join";
         v.push(c.notimpl(&["sqlite"]));
     }
+    // ibis/backends/tests/test_expr_caching.py: a query's result kept as a
+    // table (`Cached`, Ibis `table.cache()`). Where Python counts
+    // references to one cache entry, a `Cached` is cloned, and the table
+    // goes with the last clone. Whether it is there is asked by reading it.
+    let caching = |id: &str, run: Run| ClientCase { module: "test_expr_caching", id: id.into(), run, notimpl: vec![] };
+    fn calculated(target: &Target, other: &str) -> Result<Table> {
+        target.fx.alltypes.mutate([lit("calculation").name("test_column"), lit(other).name("other_column")])
+    }
+    fn same_rows(b: &dyn Backend, cached: &Table, query: &Table) -> Result<()> {
+        let (got, want) = (rows(b, &cached.order_by(["id"])?)?, rows(b, &query.order_by(["id"])?)?);
+        check(got == want, || format!("the cached table has {} rows, the query {}", got.len(), want.len()))
+    }
+    fn gone(b: &dyn Backend, name: &str) -> Result<()> {
+        check(b.table(name).and_then(|t| b.execute(&t)).is_err(), || format!("{name} is still there"))
+    }
+    v.push(caching(
+        "test_persist_expression",
+        Box::new(|b, target| {
+            let query = calculated(target, "xyz")?;
+            let cached = ibis_core::Cached::new(b, &query)?;
+            same_rows(b, &cached, &query)
+        }),
+    ));
+    v.push(caching(
+        "test_persist_expression_contextmanager",
+        Box::new(|b, target| {
+            let query = calculated(target, "big calc")?;
+            let name = {
+                let cached = ibis_core::Cached::new(b, &query)?;
+                same_rows(b, &cached, &query)?;
+                cached.name().to_string()
+            };
+            gone(b, &name)
+        }),
+    ));
+    v.push(caching(
+        "test_persist_expression_multiple_refs",
+        Box::new(|b, target| {
+            let query = calculated(target, "big calc 2")?;
+            let cached = ibis_core::Cached::new(b, &query)?;
+            same_rows(b, &cached, &query)?;
+            let (name, second) = (cached.name().to_string(), cached.clone());
+            check(second.name() == name, || "a clone is another table".into())?;
+            // one clone gone, the table stays; the last gone, it goes
+            drop(second);
+            same_rows(b, &cached, &query)?;
+            drop(cached);
+            gone(b, &name)
+        }),
+    ));
+    v.push(caching(
+        "test_persist_expression_repeated_cache",
+        Box::new(|b, target| {
+            let cached = ibis_core::Cached::new(b, &calculated(target, "big calc 2")?)?;
+            let nested = ibis_core::Cached::new(b, &cached)?;
+            let (name, nested_name) = (cached.name().to_string(), nested.name().to_string());
+            check(!rows(b, &nested)?.is_empty(), || "the cache of a cache is empty".into())?;
+            drop(nested);
+            drop(cached);
+            gone(b, &name).and(gone(b, &nested_name))
+        }),
+    ));
+    v.push(caching(
+        "test_persist_expression_release",
+        Box::new(|b, target| {
+            let cached = ibis_core::Cached::new(b, &calculated(target, "big calc 3")?)?;
+            cached.release()?;
+            // a second release does not hurt
+            cached.release()?;
+            gone(b, cached.name())
+        }),
+    ));
     // ibis/backends/tests/test_api.py: what a connection says of itself.
     let api = |id: &str, run: Run| ClientCase { module: "test_api", id: id.into(), run, notimpl: vec![] };
     v.push(api(

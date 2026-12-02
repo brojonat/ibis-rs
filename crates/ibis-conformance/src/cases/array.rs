@@ -301,6 +301,32 @@ fn zips_and_ranges(v: &mut Vec<Case>) {
             }));
         }
     }
+    // `range` over timestamps: a day of hours, forward and back, with and
+    // without a zone; and a step of no time, which gives no timestamps
+    let moment = |text: &str, utc: bool| match utc {
+        true => timestamp(text).cast(DataType::Timestamp { tz: Some("UTC".into()) }),
+        false => timestamp(text),
+    };
+    let (first, second) = ("2017-01-01 00:00:00", "2017-01-02 00:00:00");
+    for (zone, utc) in [("none", false), ("utc", true)] {
+        let steps: [(&str, [&str; 2], fn() -> Expr); 3] = [
+            ("pos", [first, second], || interval(1, IntervalUnit::Hour)),
+            ("neg_inner", [second, first], || interval(-1, IntervalUnit::Hour)),
+            ("neg_outer", [second, first], || -interval(1, IntervalUnit::Hour)),
+        ];
+        for (id, [start, stop], step) in steps {
+            v.push(scalar(&format!("test_timestamp_range[{zone}-{id}]"), move || {
+                Ok(range(moment(start, utc), moment(stop, utc), step()))
+            }));
+        }
+        let zero: [(&str, fn() -> Expr); 2] =
+            [("pos", || interval(0, IntervalUnit::Hour)), ("neg", || -interval(0, IntervalUnit::Hour))];
+        for (id, step) in zero {
+            v.push(scalar(&format!("test_timestamp_range_zero_step[{zone}-{id}]"), move || {
+                Ok(range(moment(first, utc), moment(second, utc), step()))
+            }));
+        }
+    }
     v.push(scalar("test_array_literal_with_exprs[int-int]", || Ok(array([lit(1), lit(2)]))));
     v.push(scalar("test_array_literal_with_exprs[float-int]", || Ok(array([lit(1.0), lit(2)]))));
     v.push(scalar("test_array_literal_with_exprs[float-float]", || Ok(array([lit(1.0), lit(2.0)]))));

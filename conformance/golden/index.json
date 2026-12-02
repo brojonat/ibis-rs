@@ -20295,6 +20295,166 @@
    "postgres": "same"
   }
  },
+ "test_timestamp_range[none-neg_inner]": {
+  "file": "test_array/test_timestamp_range[none-neg_inner].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range[none-neg_outer]": {
+  "file": "test_array/test_timestamp_range[none-neg_outer].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range[none-pos]": {
+  "file": "test_array/test_timestamp_range[none-pos].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range[utc-neg_inner]": {
+  "file": "test_array/test_timestamp_range[utc-neg_inner].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp('UTC')>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range[utc-neg_outer]": {
+  "file": "test_array/test_timestamp_range[utc-neg_outer].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp('UTC')>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range[utc-pos]": {
+  "file": "test_array/test_timestamp_range[utc-pos].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp('UTC')>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range_zero_step[none-neg]": {
+  "file": "test_array/test_timestamp_range_zero_step[none-neg].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range_zero_step[none-pos]": {
+  "file": "test_array/test_timestamp_range_zero_step[none-pos].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range_zero_step[utc-neg]": {
+  "file": "test_array/test_timestamp_range_zero_step[utc-neg].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp('UTC')>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_range_zero_step[utc-pos]": {
+  "file": "test_array/test_timestamp_range_zero_step[utc-pos].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "array<timestamp('UTC')>"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
  "test_timestamp_truncate[D-D]": {
   "file": "test_temporal/test_timestamp_truncate[D-D].parquet",
   "kind": "column",

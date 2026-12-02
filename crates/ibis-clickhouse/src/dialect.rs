@@ -101,7 +101,7 @@ impl Dialect for ClickHouseDialect {
             DataType::Float32 => "Float32".into(),
             DataType::Float64 => "Float64".into(),
             DataType::Decimal { precision, scale } => format!("Decimal({precision}, {scale})"),
-            DataType::String | DataType::Binary => "String".into(),
+            DataType::String | DataType::Binary | DataType::MacAddr | DataType::Inet => "String".into(),
             DataType::Uuid => "UUID".into(),
             // Date only reaches back to 1970
             DataType::Date => "Date32".into(),
@@ -117,6 +117,13 @@ impl Dialect for ClickHouseDialect {
         Ok(match v {
             // the default spelling: a cast to the type
             Value::String(_) if *t == DataType::Uuid => None,
+            // the engine has a type for each kind of address
+            Value::String(s) if *t == DataType::Inet => {
+                Some(format!("{}({})", if s.contains(':') { "toIPv6" } else { "toIPv4" }, quote_str(s)))
+            }
+            Value::Binary(b) => {
+                Some(format!("unhex('{}')", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>()))
+            }
             Value::String(s) => Some(quote_str(s)),
             Value::Date(days) => Some(format!("toDate32('{}')", format_date(*days))),
             Value::Timestamp(us) => Some(format!("toDateTime64('{}', 6)", format_timestamp(*us))),
@@ -228,6 +235,16 @@ impl Dialect for ClickHouseDialect {
                 Some(format!("CASE WHEN length({x}) > 0 THEN arrayStringConcat({x}, {}) ELSE NULL END", a(1)?))
             }
             Func::Levenshtein => return cast(format!("editDistanceUTF8({}, {})", a(0)?, a(1)?), DataType::Int64),
+            // The parts of a URL: '' for one that is not there. No function
+            // for the user; `domain` is thrown by a password in the URL.
+            Func::UrlProtocol => Some(format!("nullIf(protocol({}), '')", a(0)?)),
+            Func::UrlAuthority => Some(format!("nullIf(netloc({}), '')", a(0)?)),
+            Func::UrlHost => Some(format!("nullIf(domain({}), '')", a(0)?)),
+            Func::UrlFile => Some(format!("nullIf(cutFragment(pathFull({})), '')", a(0)?)),
+            Func::UrlPath => Some(format!("nullIf(path({}), '')", a(0)?)),
+            Func::UrlQuery if args.len() == 2 => Some(format!("nullIf(extractURLParameter({}, {}), '')", a(0)?, a(1)?)),
+            Func::UrlQuery => Some(format!("nullIf(queryString({}), '')", a(0)?)),
+            Func::UrlFragment => Some(format!("nullIf(fragment({}), '')", a(0)?)),
             Func::TryCast => {
                 let t = ibis_core::expr::type_arg(&args[1])?;
                 Some(format!("accurateCastOrNull({}, '{}')", a(0)?, self.type_name(&t)?))

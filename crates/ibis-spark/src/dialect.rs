@@ -71,7 +71,7 @@ impl Dialect for SparkDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String | DataType::Uuid => "STRING".into(),
+            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "STRING".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { tz: None } => "TIMESTAMP_NTZ".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP".into(),
@@ -275,6 +275,16 @@ impl Dialect for SparkDialect {
                 Some(format!("IF(SIZE({x}) > 0, CONCAT_WS({}, {x}), NULL)", a(1)?))
             }
             Func::Levenshtein => Some(format!("CAST(LEVENSHTEIN({}, {}) AS BIGINT)", a(0)?, a(1)?)),
+            // Hive's `parse_url`: the part by name
+            Func::UrlProtocol => Some(format!("PARSE_URL({}, 'PROTOCOL')", a(0)?)),
+            Func::UrlAuthority => Some(format!("PARSE_URL({}, 'AUTHORITY')", a(0)?)),
+            Func::UrlUserinfo => Some(format!("PARSE_URL({}, 'USERINFO')", a(0)?)),
+            Func::UrlHost => Some(format!("PARSE_URL({}, 'HOST')", a(0)?)),
+            Func::UrlFile => Some(format!("PARSE_URL({}, 'FILE')", a(0)?)),
+            Func::UrlPath => Some(format!("PARSE_URL({}, 'PATH')", a(0)?)),
+            Func::UrlQuery if args.len() == 2 => Some(format!("PARSE_URL({}, 'QUERY', {})", a(0)?, a(1)?)),
+            Func::UrlQuery => Some(format!("PARSE_URL({}, 'QUERY')", a(0)?)),
+            Func::UrlFragment => Some(format!("PARSE_URL({}, 'REF')", a(0)?)),
             Func::IdenticalTo => Some(format!("({} <=> {})", a(0)?, a(1)?)),
             Func::Hash => Some(format!("XXHASH64({})", a(0)?)),
             Func::HexDigest => Some(format!("SHA2({}, 256)", a(0)?)),

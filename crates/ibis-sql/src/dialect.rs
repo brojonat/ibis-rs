@@ -272,7 +272,8 @@ pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {
         Float32 => "REAL".into(),
         Float64 => "DOUBLE".into(),
         Decimal { precision, scale } => format!("DECIMAL({precision}, {scale})"),
-        String => "VARCHAR".into(),
+        // addresses are text: Ibis keeps them so on every engine but ClickHouse
+        String | MacAddr | Inet => "VARCHAR".into(),
         Binary => "BLOB".into(),
         Uuid => "UUID".into(),
         Date => "DATE".into(),

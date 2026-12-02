@@ -53,6 +53,46 @@ fn levenshtein(a: &str, b: &str) -> i64 {
     row[b.len()] as i64
 }
 
+/// A part of a URL of the form `scheme://user:pass@host:port/path?query#fragment`,
+/// or with a `key` the value of that parameter of its query. None where
+/// the URL has no such part, or it is empty.
+fn url_part(url: &str, part: &str, key: Option<&str>) -> Option<String> {
+    let (rest, fragment) = url.split_once('#').map_or((url, ""), |(rest, fragment)| (rest, fragment));
+    let (rest, query) = rest.split_once('?').map_or((rest, ""), |(rest, query)| (rest, query));
+    // without `://` there is a path and nothing before it
+    let (scheme, authority, path) = match rest.split_once("://") {
+        Some((scheme, rest)) => {
+            let slash = rest.find('/').unwrap_or(rest.len());
+            (scheme, &rest[..slash], &rest[slash..])
+        }
+        None => ("", "", rest),
+    };
+    let (userinfo, hostport) = authority.rsplit_once('@').unwrap_or(("", authority));
+    // the port goes; an IPv6 address keeps its colons
+    let host = match hostport.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => host,
+        _ => hostport,
+    };
+    let found = match (part, key) {
+        ("protocol", _) => scheme.to_string(),
+        ("authority", _) => authority.to_string(),
+        ("userinfo", _) => userinfo.to_string(),
+        ("host", _) => host.to_lowercase(),
+        ("file", _) if query.is_empty() => path.to_string(),
+        ("file", _) => format!("{path}?{query}"),
+        ("path", _) => path.to_string(),
+        ("query", None) => query.to_string(),
+        ("query", Some(key)) => query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(name, _)| *name == key)
+            .map_or(String::new(), |(_, value)| value.to_string()),
+        ("fragment", _) => fragment.to_string(),
+        _ => String::new(),
+    };
+    (!found.is_empty()).then_some(found)
+}
+
 fn pad(s: &str, n: usize, fill: &str, left: bool) -> String {
     let len = s.chars().count();
     if len >= n {
@@ -124,6 +164,18 @@ pub fn register(conn: &Connection) -> Result<()> {
             rusqlite::types::ValueRef::Text(t) | rusqlite::types::ValueRef::Blob(t) => feed(t),
         }
         Ok(h as i64)
+    })?;
+    conn.create_scalar_function("ibis_url_part", 2, DET, |ctx| {
+        Ok(match (text(ctx, 0)?, text(ctx, 1)?) {
+            (Some(url), Some(part)) => url_part(&url, &part, None),
+            _ => None,
+        })
+    })?;
+    conn.create_scalar_function("ibis_url_part", 3, DET, |ctx| {
+        Ok(match (text(ctx, 0)?, text(ctx, 1)?, text(ctx, 2)?) {
+            (Some(url), Some(part), Some(key)) => url_part(&url, &part, Some(&key)),
+            _ => None,
+        })
     })?;
     // UPPER and LOWER know ASCII only.
     conn.create_scalar_function("ibis_upper", 1, DET, |ctx| Ok(text(ctx, 0)?.map(|s| s.to_uppercase())))?;
@@ -368,5 +420,32 @@ impl Aggregate<Acc, Option<f64>> for Moments {
         }
         let v = a.m2 / denom;
         Ok(Some(if self.root { v.sqrt() } else { v }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_part;
+
+    #[test]
+    fn the_parts_of_a_url() {
+        let url = "http://user:pass@Example.com:80/docs/index.html?name=networking&page=2#DOWNLOADING";
+        let part = |part: &str| url_part(url, part, None);
+        assert_eq!(part("protocol").as_deref(), Some("http"));
+        assert_eq!(part("authority").as_deref(), Some("user:pass@Example.com:80"));
+        assert_eq!(part("userinfo").as_deref(), Some("user:pass"));
+        assert_eq!(part("host").as_deref(), Some("example.com"));
+        assert_eq!(part("file").as_deref(), Some("/docs/index.html?name=networking&page=2"));
+        assert_eq!(part("path").as_deref(), Some("/docs/index.html"));
+        assert_eq!(part("query").as_deref(), Some("name=networking&page=2"));
+        assert_eq!(part("fragment").as_deref(), Some("DOWNLOADING"));
+        assert_eq!(url_part(url, "query", Some("page")).as_deref(), Some("2"));
+        assert_eq!(url_part(url, "query", Some("size")), None);
+        // a part that is not there is NULL
+        assert_eq!(url_part("https://example.com", "path", None), None);
+        assert_eq!(url_part("https://example.com", "userinfo", None), None);
+        assert_eq!(url_part("https://[::1]:8080/x", "host", None).as_deref(), Some("[::1]"));
+        assert_eq!(url_part("docs/index.html", "protocol", None), None);
+        assert_eq!(url_part("docs/index.html", "path", None).as_deref(), Some("docs/index.html"));
     }
 }

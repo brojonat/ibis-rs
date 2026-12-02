@@ -57,7 +57,7 @@ impl Dialect for SqliteDialect {
         Ok(match t {
             DataType::Float64 => "DOUBLE".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String | DataType::Uuid => "TEXT".into(),
+            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "TEXT".into(),
             DataType::Timestamp { .. } => "TIMESTAMP".into(),
             t if t.is_integer() || matches!(t, DataType::Boolean | DataType::Date | DataType::Binary) => {
                 ibis_sql::default_type_name("sqlite", t)?
@@ -192,6 +192,16 @@ impl Dialect for SqliteDialect {
                  SUBSTR(HEX(RANDOMBLOB(2)), 2), HEX(RANDOMBLOB(6))))"
                     .into(),
             ),
+            // no URL functions: one in Rust (polyfill.rs), the part by name
+            Func::UrlProtocol => Some(format!("IBIS_URL_PART({}, 'protocol')", a(0)?)),
+            Func::UrlAuthority => Some(format!("IBIS_URL_PART({}, 'authority')", a(0)?)),
+            Func::UrlUserinfo => Some(format!("IBIS_URL_PART({}, 'userinfo')", a(0)?)),
+            Func::UrlHost => Some(format!("IBIS_URL_PART({}, 'host')", a(0)?)),
+            Func::UrlFile => Some(format!("IBIS_URL_PART({}, 'file')", a(0)?)),
+            Func::UrlPath => Some(format!("IBIS_URL_PART({}, 'path')", a(0)?)),
+            Func::UrlQuery if args.len() == 2 => Some(format!("IBIS_URL_PART({}, 'query', {})", a(0)?, a(1)?)),
+            Func::UrlQuery => Some(format!("IBIS_URL_PART({}, 'query')", a(0)?)),
+            Func::UrlFragment => Some(format!("IBIS_URL_PART({}, 'fragment')", a(0)?)),
             // RANDOM() is any int64: 53 of its bits make a float in [0, 1)
             Func::Random => Some("((RANDOM() & 9007199254740991) / 9007199254740992.0)".into()),
             // no GREATEST: the scalar MAX. A longer string is left whole.

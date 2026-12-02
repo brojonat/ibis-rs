@@ -79,7 +79,7 @@ impl Dialect for ImpalaDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Float32 => "FLOAT".into(),
-            DataType::String | DataType::Uuid => "STRING".into(),
+            DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet => "STRING".into(),
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { .. } => "TIMESTAMP".into(),
             t => ibis_sql::default_type_name("impala", t)?,
@@ -161,6 +161,16 @@ impl Dialect for ImpalaDialect {
                 Some(format!("CASE WHEN {len} >= {n} THEN {x} ELSE {padded} END"))
             }
             Func::Levenshtein => Some(format!("CAST(LEVENSHTEIN({}, {}) AS BIGINT)", a(0)?, a(1)?)),
+            // Hive's `parse_url`: the part by name
+            Func::UrlProtocol => Some(format!("PARSE_URL({}, 'PROTOCOL')", a(0)?)),
+            Func::UrlAuthority => Some(format!("PARSE_URL({}, 'AUTHORITY')", a(0)?)),
+            Func::UrlUserinfo => Some(format!("PARSE_URL({}, 'USERINFO')", a(0)?)),
+            Func::UrlHost => Some(format!("PARSE_URL({}, 'HOST')", a(0)?)),
+            Func::UrlFile => Some(format!("PARSE_URL({}, 'FILE')", a(0)?)),
+            Func::UrlPath => Some(format!("PARSE_URL({}, 'PATH')", a(0)?)),
+            Func::UrlQuery if args.len() == 2 => Some(format!("PARSE_URL({}, 'QUERY', {})", a(0)?, a(1)?)),
+            Func::UrlQuery => Some(format!("PARSE_URL({}, 'QUERY')", a(0)?)),
+            Func::UrlFragment => Some(format!("PARSE_URL({}, 'REF')", a(0)?)),
             // a CAST that cannot be done is NULL here
             Func::TryCast => {
                 let t = ibis_core::expr::type_arg(&args[1])?;

@@ -252,6 +252,17 @@ impl Dialect for TrinoDialect {
                 Some(format!("CASE WHEN CARDINALITY({x}) = 0 THEN NULL ELSE ARRAY_JOIN({x}, {}) END", a(1)?))
             }
             Func::Levenshtein => Some(format!("LEVENSHTEIN_DISTANCE({}, {})", a(0)?, a(1)?)),
+            // the parts of a URL; none for its user or its authority
+            Func::UrlProtocol => Some(format!("URL_EXTRACT_PROTOCOL({})", a(0)?)),
+            Func::UrlHost => Some(format!("URL_EXTRACT_HOST({})", a(0)?)),
+            Func::UrlPath => Some(format!("URL_EXTRACT_PATH({})", a(0)?)),
+            Func::UrlQuery if args.len() == 2 => Some(format!("URL_EXTRACT_PARAMETER({}, {})", a(0)?, a(1)?)),
+            Func::UrlQuery => Some(format!("URL_EXTRACT_QUERY({})", a(0)?)),
+            Func::UrlFragment => Some(format!("URL_EXTRACT_FRAGMENT({})", a(0)?)),
+            Func::UrlFile => {
+                let x = a(0)?;
+                Some(format!("CONCAT_WS('?', NULLIF(URL_EXTRACT_PATH({x}), ''), NULLIF(URL_EXTRACT_QUERY({x}), ''))"))
+            }
             Func::Hash => Some(format!("FROM_BIG_ENDIAN_64(XXHASH64(TO_UTF8(CAST({} AS VARCHAR))))", a(0)?)),
             Func::HexDigest => Some(format!("LOWER(TO_HEX(SHA256(TO_UTF8({}))))", a(0)?)),
             Func::IsInf => Some(format!("IS_INFINITE({})", a(0)?)),

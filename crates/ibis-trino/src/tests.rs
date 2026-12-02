@@ -24,6 +24,12 @@ fn basic_auth_encoding() {
     assert_eq!(base64(b"ibis:secret"), "aWJpczpzZWNyZXQ=");
     assert_eq!(base64(b"ab"), "YWI=");
     assert_eq!(base64(b"abc"), "YWJj");
+    for bytes in [&b""[..], b"A", b"ab", b"abc", &[0, 255, 16, 128]] {
+        assert_eq!(unbase64(&base64(bytes)).as_deref(), Some(bytes));
+    }
+    assert_eq!(unbase64("QQ="), None);
+    assert_eq!(unbase64("Q==="), None);
+    assert_eq!(unbase64("Q!=="), None);
 }
 
 #[test]

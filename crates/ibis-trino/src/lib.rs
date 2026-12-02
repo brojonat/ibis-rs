@@ -82,6 +82,31 @@ fn parse_url(url: &str) -> Result<Url<'_>> {
     Ok(Url { scheme, user, password, host, catalog, schema })
 }
 
+/// The bytes of padded base64 text; `None` for text that is not.
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = vec![];
+    for chunk in text.as_bytes().chunks(4) {
+        let digits = chunk.iter().take_while(|c| **c != b'=').map(|c| digit(*c)).collect::<Option<Vec<u8>>>()?;
+        if digits.len() < 2 || chunk[digits.len()..].iter().any(|c| *c != b'=') {
+            return None;
+        }
+        let n = digits.iter().fold(0u32, |n, d| n << 6 | *d as u32) << (6 * (4 - digits.len()));
+        out.extend((0..digits.len() - 1).map(|i| (n >> (16 - 8 * i)) as u8));
+    }
+    Some(out)
+}
+
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -152,6 +177,8 @@ fn cell(j: &Json, dtype: &DataType) -> Value {
             let end = s.match_indices(' ').nth(1).map_or(s.len(), |(i, _)| i);
             parse_timestamp(&s[..end]).map_or_else(|| Value::String(s.clone()), Value::Timestamp)
         }
+        // bytes arrive as base64
+        (Json::String(s), DataType::Binary) => unbase64(s).map_or_else(|| Value::String(s.clone()), Value::Binary),
         // decimals stay text and are parsed to the output type
         (Json::String(s), _) => Value::String(s.clone()),
         // an array, a map (an object) or a row (an array of its fields)

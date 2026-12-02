@@ -29,6 +29,73 @@ pub fn scratch_name(purpose: &str) -> String {
     format!("ibis_{purpose}_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// The result of a query, kept as a table for as long as this value or a
+/// clone of it lives (Ibis `table.cache()`). It reads as the [`Table`] it
+/// holds: `cached.filter(..)`, `con.execute(&cached)`.
+///
+/// The table is a temporary one where the engine has them and a plain one
+/// elsewhere. It is dropped when the last clone goes, or by [`Cached::release`].
+#[derive(Clone)]
+pub struct Cached<'a> {
+    kept: std::sync::Arc<Kept<'a>>,
+}
+
+struct Kept<'a> {
+    backend: &'a dyn Backend,
+    name: String,
+    table: Table,
+    released: std::sync::atomic::AtomicBool,
+}
+
+impl<'a> Cached<'a> {
+    /// Run `query` on `backend` and keep its rows.
+    pub fn new(backend: &'a dyn Backend, query: &Table) -> Result<Cached<'a>> {
+        let name = scratch_name("cache");
+        let temporary = CreateOptions { overwrite: false, temp: true };
+        match backend.create_table_from(&name, query, temporary) {
+            // no temporary tables: a plain one, dropped all the same
+            Err(Error::Unsupported { .. }) => backend.create_table_from(&name, query, CreateOptions::default())?,
+            other => other?,
+        }
+        let kept = Kept { backend, table: backend.table(&name)?, name, released: false.into() };
+        Ok(Cached { kept: std::sync::Arc::new(kept) })
+    }
+
+    /// The name of the table the rows are kept in.
+    pub fn name(&self) -> &str {
+        &self.kept.name
+    }
+
+    /// Drop the table now, for every clone. Releasing twice does no harm.
+    pub fn release(&self) -> Result<()> {
+        self.kept.release()
+    }
+}
+
+impl Kept<'_> {
+    fn release(&self) -> Result<()> {
+        match self.released.swap(true, Ordering::SeqCst) {
+            true => Ok(()),
+            false => self.backend.drop_table(&self.name, true),
+        }
+    }
+}
+
+impl Drop for Kept<'_> {
+    fn drop(&mut self) {
+        // nowhere to report a failure to: the table is temporary, or stays
+        let _ = self.release();
+    }
+}
+
+impl std::ops::Deref for Cached<'_> {
+    type Target = Table;
+
+    fn deref(&self) -> &Table {
+        &self.kept.table
+    }
+}
+
 /// A backend compiles the IR to something its engine runs, runs it, and
 /// returns Arrow data shaped like the Ibis output schema (`table.schema()`).
 pub trait Backend: Send + Sync {

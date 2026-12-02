@@ -36,5 +36,34 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         .notimpl(&NO_NESTED),
     );
 
+    // The parts of a URL. Ibis has them on few engines and not on DuckDB,
+    // so there is no golden result: the test's own expected values are
+    // checked. Where the tests fail, as in Ibis: no URL functions on
+    // DuckDB, MySQL, Polars or Postgres; none for the user on ClickHouse
+    // or Trino, nor for the authority on Trino; and ClickHouse's host is
+    // thrown by the password. (Ibis has none on Spark, which has Hive's
+    // `parse_url`, nor `file` on SQLite.)
+    const URL: &str = "http://user:pass@example.com:80/docs/books/tutorial/index.html?name=networking#DOWNLOADING";
+    type Part = fn(Expr) -> Expr;
+    let parts: [(&str, Part, &str, &[&str]); 10] = [
+        ("protocol", Expr::protocol, "http", &[]),
+        ("authority", Expr::authority, "user:pass@example.com:80", &["trino"]),
+        ("userinfo", Expr::userinfo, "user:pass", &["clickhouse", "trino"]),
+        ("host", Expr::host, "example.com", &["clickhouse"]),
+        ("file", Expr::file, "/docs/books/tutorial/index.html?name=networking", &[]),
+        ("path", Expr::path, "/docs/books/tutorial/index.html", &[]),
+        ("query", Expr::query, "name=networking", &[]),
+        ("query-key", |url| url.query_key("name"), "networking", &[]),
+        ("query-dynamic-key", |url| url.query_key(lit("na") + lit("me")), "networking", &[]),
+        ("ref", Expr::fragment, "DOWNLOADING", &[]),
+    ];
+    for (id, part, want, without) in parts {
+        let c = test(&format!("test_parse_url[{id}]"), move |b, target| {
+            let got = rows(b, &target.fx.alltypes.select([part(lit(URL)).name("tmp")])?.limit(1, 0))?;
+            check(got == [[Value::String(want.into())]], || format!("want {want:?}, got {got:?}"))
+        });
+        v.push(c.notimpl(&["duckdb", "mysql", "polars", "postgres"]).notimpl(without));
+    }
+
     v
 }

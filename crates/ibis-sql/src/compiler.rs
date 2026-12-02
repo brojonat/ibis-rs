@@ -730,6 +730,9 @@ impl ExprCompiler<'_> {
             }
             // a bucket is arithmetic on the microseconds since 1970
             Expr::Func(Func::Bucket, args) => self.sql(&ibis_core::expr::bucket_expr(args)?)?,
+            Expr::Func(Func::Range, args) if self.dtype(&args[0])?.is_temporal() => {
+                self.sql(&ibis_core::expr::timestamp_range_expr(args)?)?
+            }
             Expr::Func(f, args) => {
                 // `s[1:3]`, `s.concat(..)`, `sep.join(arr)`: what they mean on these types
                 let types = args.iter().map(|a| self.dtype(a)).collect::<Result<Vec<_>>>()?;
@@ -1006,7 +1009,7 @@ impl ExprCompiler<'_> {
                 format!("CAST({} AS {})", quote_str(s), self.d.cast_type_name(t)?)
             }
             Value::String(s) => quote_str(s),
-            Value::Binary(_) => return unsupported(self.d, "binary literal"),
+            Value::Binary(b) => format!("X'{}'", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>()),
             Value::Date(days) => format!("DATE '{}'", ibis_core::convert::format_date(*days)),
             Value::Timestamp(us) => format!("TIMESTAMP '{}'", ibis_core::convert::format_timestamp(*us)),
             Value::Array(_) | Value::Struct(_) | Value::Map(_) => match self.d.nested_literal(self, v, t)? {
@@ -1249,6 +1252,10 @@ impl ExprCompiler<'_> {
                 format!("TRY_CAST({x} AS {})", self.d.cast_type_name(&t)?)
             }
             TypeOf => format!("TYPEOF({x})"),
+            // each engine that has them names them its own way
+            UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
+                return unsupported(self.d, "the parts of a URL");
+            }
             // HASH is unsigned: the same 64 bits, read as signed
             Hash => format!("CAST(CAST(HASH({x}) AS BIT) AS BIGINT)"),
             HexDigest => format!("SHA256({x})"),

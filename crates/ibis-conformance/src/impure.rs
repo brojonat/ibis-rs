@@ -7,6 +7,9 @@
 //! (`random()`, `uuid()`). No two runs agree, so there is no golden result:
 //! the tests check what must hold of any run.
 //!
+//! Also test_network.py and test_binary.py: literals of addresses and of
+//! bytes, checked against the engine's own name for their type.
+//!
 //! A value on its own (`con.execute(ibis.uuid())`) is one row of a table
 //! here: ibis-rs selects from a table.
 
@@ -120,6 +123,76 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         check(got == [[Value::Int(2)]], || format!("want 2 different UUIDs, got {got:?}"))
     });
     v.push(unique.notimpl(&["polars"]));
+
+    // test_network.py and test_binary.py: a literal of an address or of
+    // bytes comes back as it was written, and the engine calls its type
+    // what Ibis's tables say (where they say).
+    let literal = |module: &'static str, id: &str, expr: fn() -> Expr, want: Value, types: &'static [(&str, &str)]| {
+        test(module, id, move |b, target| {
+            let got = value(b, target, expr())?;
+            check(got == want, || format!("want {want:?}, got {got:?}"))?;
+            let Some((_, name)) = types.iter().find(|(backend, _)| *backend == b.name()) else {
+                return Ok(());
+            };
+            let got = value(b, target, expr().typeof_())?;
+            check(got == Value::String(name.to_string()), || format!("want the type {name}, got {got:?}"))
+        })
+    };
+    v.push(literal(
+        "test_network",
+        "test_macaddr_literal",
+        || lit_as("00:00:0A:BB:28:FC", DataType::MacAddr),
+        Value::String("00:00:0A:BB:28:FC".into()),
+        &[
+            ("clickhouse", "String"),
+            ("duckdb", "VARCHAR"),
+            ("sqlite", "text"),
+            ("trino", "varchar(17)"),
+            ("impala", "STRING"),
+            ("postgres", "text"),
+        ],
+    ));
+    v.push(literal(
+        "test_network",
+        "test_inet_literal[ipv4]",
+        || lit_as("127.0.0.1", DataType::Inet),
+        Value::String("127.0.0.1".into()),
+        &[
+            ("clickhouse", "IPv4"),
+            ("duckdb", "VARCHAR"),
+            ("sqlite", "text"),
+            ("trino", "varchar(9)"),
+            ("impala", "STRING"),
+            ("postgres", "text"),
+        ],
+    ));
+    v.push(literal(
+        "test_network",
+        "test_inet_literal[ipv6]",
+        || lit_as("2001:db8::1", DataType::Inet),
+        Value::String("2001:db8::1".into()),
+        &[
+            ("clickhouse", "IPv6"),
+            ("duckdb", "VARCHAR"),
+            ("sqlite", "text"),
+            ("trino", "varchar(11)"),
+            ("impala", "STRING"),
+            ("postgres", "text"),
+        ],
+    ));
+    v.push(literal(
+        "test_binary",
+        "test_binary_literal",
+        || lit(Value::Binary(b"A".to_vec())),
+        Value::Binary(b"A".to_vec()),
+        &[
+            ("clickhouse", "String"),
+            ("duckdb", "BLOB"),
+            ("sqlite", "blob"),
+            ("trino", "varbinary"),
+            ("postgres", "bytea"),
+        ],
+    ));
 
     // test_impure.py. The `[udf]` ids, a Python function, are not applicable.
     type Impure = fn() -> Expr;

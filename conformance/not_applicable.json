@@ -76,5 +76,6 @@
   "test_impure::test_impure_correlated[udf]": "Tests UDFs written as Python functions.",
   "test_impure::test_chained_selections[udf]": "Tests UDFs written as Python functions.",
   "test_impure::test_impure_uncorrelated_different_id[udf]": "Tests UDFs written as Python functions.",
-  "test_impure::test_impure_uncorrelated_same_id[udf]": "Tests UDFs written as Python functions."
+  "test_impure::test_impure_uncorrelated_same_id[udf]": "Tests UDFs written as Python functions.",
+  "tpc/h/test_queries::test_all_queries_are_written": "Checks that Ibis's own test file defines a Python function for each of the 22 queries. The 22 are ported, and the parity site counts them."
 }

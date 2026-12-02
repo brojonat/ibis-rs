@@ -301,6 +301,16 @@ pub enum Func {
     /// `(a, b)`: how many characters to insert, delete or replace to turn
     /// one string into the other.
     Levenshtein,
+    /// A part of a URL, NULL where the URL has none: `UrlQuery` takes an
+    /// optional second argument, the name of one parameter of the query.
+    UrlProtocol,
+    UrlAuthority,
+    UrlUserinfo,
+    UrlHost,
+    UrlFile,
+    UrlPath,
+    UrlQuery,
+    UrlFragment,
     /// `(a, b)`: equal, or both NULL; never NULL itself.
     IdenticalTo,
     /// `(x, type)`: `x` as the type the string names, NULL where it
@@ -626,7 +636,8 @@ pub fn map(keys: impl Into<Expr>, values: impl Into<Expr>) -> Expr {
 }
 
 /// The integers from `start` up to, not including, `stop`, `step` apart
-/// (Ibis `ibis.range(start, stop, step)`).
+/// (Ibis `ibis.range(start, stop, step)`). Or the timestamps from `start`
+/// up to, not including, `stop`, a literal `interval` apart.
 pub fn range(start: impl Into<Expr>, stop: impl Into<Expr>, step: impl Into<Expr>) -> Expr {
     func(Func::Range, vec![start.into(), stop.into(), step.into()])
 }
@@ -1139,6 +1150,43 @@ impl Expr {
     /// string `other` (Ibis `levenshtein`).
     pub fn levenshtein(self, other: impl IntoOperand) -> Expr {
         func(Func::Levenshtein, vec![self, other.into_operand()])
+    }
+    /// The scheme of a URL: `http` (Ibis `protocol`). This and the other
+    /// parts of a URL are NULL where the URL has no such part.
+    pub fn protocol(self) -> Expr {
+        func(Func::UrlProtocol, vec![self])
+    }
+    /// The user, host and port of a URL: `user:pass@example.com:80` (Ibis `authority`).
+    pub fn authority(self) -> Expr {
+        func(Func::UrlAuthority, vec![self])
+    }
+    /// The user and password of a URL: `user:pass` (Ibis `userinfo`).
+    pub fn userinfo(self) -> Expr {
+        func(Func::UrlUserinfo, vec![self])
+    }
+    /// The host of a URL: `example.com` (Ibis `host`).
+    pub fn host(self) -> Expr {
+        func(Func::UrlHost, vec![self])
+    }
+    /// The path of a URL with its query: `/docs/index.html?name=x` (Ibis `file`).
+    pub fn file(self) -> Expr {
+        func(Func::UrlFile, vec![self])
+    }
+    /// The path of a URL: `/docs/index.html` (Ibis `path`).
+    pub fn path(self) -> Expr {
+        func(Func::UrlPath, vec![self])
+    }
+    /// The query of a URL: `name=x&page=2` (Ibis `query()`).
+    pub fn query(self) -> Expr {
+        func(Func::UrlQuery, vec![self])
+    }
+    /// The value of one parameter of a URL's query (Ibis `query(key)`).
+    pub fn query_key(self, key: impl IntoOperand) -> Expr {
+        func(Func::UrlQuery, vec![self, key.into_operand()])
+    }
+    /// What follows the `#` of a URL (Ibis `fragment`).
+    pub fn fragment(self) -> Expr {
+        func(Func::UrlFragment, vec![self])
     }
     /// This value replaced by what `pairs` maps it to; a value that is not
     /// mapped stays, or becomes `default` if there is one (Ibis
@@ -2405,6 +2453,37 @@ pub fn string_form(f: Func, args: &[Expr], types: &[DataType]) -> Option<Expr> {
     }
 }
 
+/// The arguments of a `range` over timestamps as the expression it stands
+/// for: the integers from 0 mapped to `start` moved by that many steps,
+/// kept while they are before `stop` (after it, for a step back). Built
+/// from the integer `range`, `delta`, date arithmetic and the array `map`
+/// and `filter`, so every backend with arrays has it. The step is a
+/// literal interval of one unit; a step of no time gives no timestamps.
+pub fn timestamp_range_expr(args: &[Expr]) -> Result<Expr> {
+    let (start, stop) = (|| args[0].clone(), || args[1].clone());
+    let shifts = args[2].shifts()?;
+    let step = match shifts.as_slice() {
+        [shift] => shift.literal().map(|n| (if shift.back { -n } else { n }, shift.unit)),
+        _ => None,
+    };
+    let Some((n, unit)) = step else {
+        return invalid(format!("a range of timestamps takes a literal step of one unit, got {}", args[2]));
+    };
+    // The whole steps between the two, and two more: the units between
+    // are counted the engine's way (whole ones, or boundaries crossed), and
+    // the filter drops what is at or past `stop`.
+    let steps = match n {
+        0 => lit(0),
+        _ => stop().delta(start(), unit).abs().floordiv(lit(n.abs())) + lit(2),
+    };
+    let moments = range(lit(0), steps, lit(1)).map(|i| start() + (i * lit(n)).as_interval(unit));
+    Ok(match n.signum() {
+        1 => moments.filter(|moment| moment.lt(stop())),
+        -1 => moments.filter(|moment| moment.gt(stop())),
+        _ => moments,
+    })
+}
+
 /// The arguments of a `bucket` as the expression it stands for: the
 /// microseconds since 1970 rounded down to a multiple of the width (after
 /// the offset is taken off, and put back on), as a timestamp again. Built
@@ -2572,6 +2651,12 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
             T::String
         }
+        UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
+            if let Some(t) = ts.iter().find(|t| **t != T::String && **t != T::Null) {
+                return invalid(format!("{f:?} needs strings, got {t}"));
+            }
+            T::String
+        }
         Translate | StringSplit | RegexSplit | Levenshtein | StringJoin => {
             if let Some(t) = ts.iter().find(|t| **t != T::String && **t != T::Null) {
                 return invalid(format!("{f:?} needs strings, got {t}"));
@@ -2626,9 +2711,13 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
                 })
                 .collect::<Result<_>>()?,
         )),
+        // timestamps a step of time apart
+        Range if matches!(ts, [T::Timestamp { .. }, T::Timestamp { .. }, T::Interval(_)]) => {
+            T::array(unify(&ts[0], &ts[1])?)
+        }
         Range => {
             if let Some(t) = ts.iter().find(|t| !t.is_integer()) {
-                return invalid(format!("range needs integers, got {t}"));
+                return invalid(format!("range needs integers, or timestamps and an interval, got {t}"));
             }
             T::array(unify(&ts[0], &ts[1])?)
         }

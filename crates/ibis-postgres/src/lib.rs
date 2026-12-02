@@ -48,10 +48,24 @@ impl Dialect for PostgresDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "NUMERIC(20, 0)".into(),
             DataType::Float64 => "DOUBLE PRECISION".into(),
-            DataType::String => "TEXT".into(),
+            DataType::String | DataType::MacAddr | DataType::Inet => "TEXT".into(),
             DataType::Binary => "BYTEA".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMPTZ".into(),
             t => ibis_sql::default_type_name("postgres", t)?,
+        })
+    }
+
+    /// Bytes are hex after one escape: `'\x4142'::BYTEA`.
+    fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
+        Ok(match v {
+            Value::Binary(b) => {
+                Some(format!("'\\x{}'::BYTEA", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>()))
+            }
+            // an address is text, and a bare quoted literal has no type yet
+            Value::String(s) if matches!(t, DataType::MacAddr | DataType::Inet) => {
+                Some(format!("CAST({} AS TEXT)", quote_str(s)))
+            }
+            _ => None,
         })
     }
 

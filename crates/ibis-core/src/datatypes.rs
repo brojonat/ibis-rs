@@ -87,6 +87,10 @@ pub enum DataType {
     /// in the form `08f48812-7948-4718-96c7-27fa6a398db6`: a column of
     /// them in a result is an Arrow string column.
     Uuid,
+    /// A hardware address, as text: `00:00:0A:BB:28:FC` (Ibis `macaddr`).
+    MacAddr,
+    /// An IPv4 or IPv6 address, as text: `127.0.0.1` (Ibis `inet`).
+    Inet,
     Date,
     /// Timestamp without (or with) a time zone. Values are microseconds.
     Timestamp {
@@ -271,7 +275,7 @@ impl DataType {
             Float32 => ArrowType::Float32,
             Float64 => ArrowType::Float64,
             Decimal { precision, scale } => ArrowType::Decimal128(*precision, *scale),
-            String | Uuid => ArrowType::Utf8,
+            String | Uuid | MacAddr | Inet => ArrowType::Utf8,
             Binary => ArrowType::Binary,
             Date => ArrowType::Date32,
             Timestamp { tz } => ArrowType::Timestamp(TimeUnit::Microsecond, tz.as_deref().map(Into::into)),
@@ -361,6 +365,8 @@ impl fmt::Display for DataType {
             String => "string",
             Binary => "binary",
             Uuid => "uuid",
+            MacAddr => "macaddr",
+            Inet => "inet",
             Date => "date",
             Timestamp { tz: None } => "timestamp",
             Timestamp { tz: Some(tz) } => return write!(f, "timestamp('{tz}')"),

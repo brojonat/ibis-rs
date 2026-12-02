@@ -219,6 +219,9 @@ impl Tx<'_> {
             }
             // a bucket is arithmetic on the microseconds since 1970
             Expr::Func(Func::Bucket, args) => self.expr(&ibis_core::expr::bucket_expr(args)?)?,
+            Expr::Func(Func::Range, args) if self.dtype(&args[0])?.is_temporal() => {
+                self.expr(&ibis_core::expr::timestamp_range_expr(args)?)?
+            }
             Expr::Func(f, args) => {
                 // `s[1:3]`, `s.concat(..)`, `sep.join(arr)`: what they mean on these types
                 let types = args.iter().map(|a| self.dtype(a)).collect::<Result<Vec<_>>>()?;
@@ -457,6 +460,9 @@ impl Tx<'_> {
                 pl::when(x.list().len().gt(pl::lit(0))).then(joined).otherwise(null())
             }
             Translate | Levenshtein => return unsupported(format!("{f:?}")),
+            UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
+                return unsupported("the parts of a URL");
+            }
             Capitalize => keep_null(
                 &x,
                 pl::concat_str(

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import ibis
 
 from cases import Registry, column, scalar, tables
@@ -272,6 +274,33 @@ r.params(
         f"{start}-{stop}": scalar(lambda start=start, stop=stop: ibis.range(start, stop, 0))
         for start in (-7, 0, 7)
         for stop in (-7, 0, 7)
+    },
+)
+# ibis.range over timestamps: a day of hours, forward and back, with and without a zone
+_DAY = (datetime(2017, 1, 1), datetime(2017, 1, 2))
+_STEPS = {
+    "pos": (_DAY, lambda: ibis.interval(hours=1)),
+    "neg_inner": (_DAY[::-1], lambda: ibis.interval(hours=-1)),
+    "neg_outer": (_DAY[::-1], lambda: -ibis.interval(hours=1)),
+}
+_ZERO_STEPS = {"pos": lambda: ibis.interval(hours=0), "neg": lambda: -ibis.interval(hours=0)}
+_ZONES = {"none": None, "utc": timezone.utc}
+r.params(
+    "test_timestamp_range",
+    {
+        f"{zone}-{pid}": scalar(
+            lambda tz=tz, ends=ends, step=step: ibis.range(*(end.replace(tzinfo=tz) for end in ends), step())
+        )
+        for zone, tz in _ZONES.items()
+        for pid, (ends, step) in _STEPS.items()
+    },
+)
+r.params(
+    "test_timestamp_range_zero_step",
+    {
+        f"{zone}-{pid}": scalar(lambda tz=tz, step=step: ibis.range(*(end.replace(tzinfo=tz) for end in _DAY), step()))
+        for zone, tz in _ZONES.items()
+        for pid, step in _ZERO_STEPS.items()
     },
 )
 r.add("test_unnest_empty_array", _mem("arr_strings", lambda t: t.select(tmp=t.arr.unnest())))

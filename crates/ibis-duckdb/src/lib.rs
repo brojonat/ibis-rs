@@ -30,6 +30,15 @@ impl Dialect for DuckDbDialect {
             t => ibis_sql::GenericDialect.type_name(t),
         }
     }
+    /// Bytes are written one escape each: `'\x41\x42'::BLOB`.
+    fn literal(&self, v: &ibis_core::Value, _t: &ibis_core::DataType) -> Result<Option<String>> {
+        Ok(match v {
+            ibis_core::Value::Binary(b) => {
+                Some(format!("'{}'::BLOB", b.iter().map(|byte| format!("\\x{byte:02X}")).collect::<String>()))
+            }
+            _ => None,
+        })
+    }
     fn agg(&self, c: &ExprCompiler, f: AggFunc, arg: Option<&Expr>, tail: &str) -> Result<Option<String>> {
         let Some(x) = arg else { return Ok(None) };
         use AggFunc::*;

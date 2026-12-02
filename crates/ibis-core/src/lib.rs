@@ -20,7 +20,7 @@ pub use arrow_csv;
 #[cfg(feature = "parquet")]
 pub use parquet;
 
-pub use backend::{Backend, CreateOptions, scratch_name};
+pub use backend::{Backend, Cached, CreateOptions, scratch_name};
 pub use datatypes::{DataType, Field, IntervalUnit, Schema};
 pub use error::{Error, Result};
 pub use expr::{
@@ -32,7 +32,7 @@ pub use value::Value;
 
 /// Everything needed to write queries.
 pub mod prelude {
-    pub use crate::backend::{Backend, CreateOptions};
+    pub use crate::backend::{Backend, Cached, CreateOptions};
     pub use crate::datatypes::{DataType, IntervalUnit, Schema};
     pub use crate::expr::{
         Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, desc, e, greatest, interval,
