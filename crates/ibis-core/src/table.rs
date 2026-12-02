@@ -147,6 +147,15 @@ pub enum JoinKind {
     Anti,
 }
 
+/// Which row of the right table `Table::asof_join` gives a row of the left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsOf {
+    /// The last one at or before it (Ibis `left.on >= right.on`).
+    Backward,
+    /// The first one at or after it (Ibis `left.on <= right.on`).
+    Forward,
+}
+
 /// Which of the rows that agree in the `on` columns `Table::distinct_on` keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keep {
@@ -1280,6 +1289,63 @@ impl Table {
         }
         check_unique(&fields)?;
         Ok(self.wrap(RelOp::Join { left: l.clone(), right: r.clone(), how, predicates, outputs }, Schema::new(fields)))
+    }
+
+    /// Each row with the nearest row of `right` (Ibis `asof_join`): the one
+    /// whose `on.1` is the greatest at or below this row's `on.0`
+    /// (`AsOf::Backward`), or the least at or above it (`AsOf::Forward`),
+    /// among the rows that agree in the `by` columns. A row with no such
+    /// row keeps NULLs for `right`'s columns, as does one whose nearest
+    /// row is more than `tolerance` (an interval, or a number) away.
+    ///
+    /// The output is a left join's: `right`'s columns after this table's,
+    /// a name both have with `_right` after it. It is built from a left
+    /// join on the inequality and a window that keeps the nearest pair, so
+    /// it runs wherever those do; rows of this table that are the same in
+    /// every column are told apart by nothing, and each gets every nearest
+    /// row there is (more than one where `right` has ties).
+    pub fn asof_join(
+        &self,
+        right: &Table,
+        on: (&str, &str),
+        direction: AsOf,
+        by: &[&str],
+        tolerance: Option<Expr>,
+    ) -> Result<Table> {
+        use crate::expr::{WindowSpec, col, null};
+        let (moment, other) = on;
+        let near = match direction {
+            AsOf::Backward => self.col(moment).ge(right.col(other)),
+            AsOf::Forward => self.col(moment).le(right.col(other)),
+        };
+        let mut predicates: Vec<JoinPred> = vec![near.into()];
+        predicates.extend(by.iter().map(|key| JoinPred::Keys(key.to_string(), key.to_string())));
+        let pairs = self.join(right, predicates, JoinKind::Left)?;
+        let mine = self.schema().len();
+        let matched = match self.schema().field(other) {
+            Some(_) => format!("{other}_right"),
+            None => other.to_string(),
+        };
+        // of the pairs of one row of this table, the one nearest to it
+        let rows = WindowSpec::new().partition_by(self.schema().names().map(col));
+        let nearest = match direction {
+            AsOf::Backward => col(&matched).max(),
+            AsOf::Forward => col(&matched).min(),
+        };
+        let kept = pairs.filter([col(&matched).isnull().or(col(&matched).eq(nearest.over(rows)))])?;
+        let Some(tolerance) = tolerance else {
+            return Ok(kept);
+        };
+        // a nearest row too far off is no match
+        let within = match direction {
+            AsOf::Backward => col(moment).le(col(&matched) + tolerance),
+            AsOf::Forward => col(moment).ge(col(&matched) - tolerance),
+        };
+        let columns = kept.schema().fields.iter().enumerate().map(|(i, f)| match i < mine {
+            true => col(&f.name),
+            false => within.clone().ifelse(col(&f.name), null(f.dtype.clone())).name(&f.name),
+        });
+        kept.select(columns.collect::<Vec<_>>())
     }
 
     pub fn inner_join(&self, right: &Table, on: impl IntoIterator<Item = impl Into<JoinPred>>) -> Result<Table> {

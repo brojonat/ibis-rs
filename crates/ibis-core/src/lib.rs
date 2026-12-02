@@ -27,7 +27,9 @@ pub use expr::{
     AggFunc, AggOptions, Analytic, AsTimestamp, BinaryOp, Bound, Expr, Frame, Func, IntoOperand, Lambda, Shift,
     SortKey, UnaryOp, WindowSpec,
 };
-pub use table::{DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, SetKind, Side, Staged, Table, memtable};
+pub use table::{
+    AsOf, DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, SetKind, Side, Staged, Table, memtable,
+};
 pub use value::Value;
 
 /// Everything needed to write queries.
@@ -39,7 +41,7 @@ pub mod prelude {
         least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, timestamp,
         timestamp_from_ymdhms, today, uuid,
     };
-    pub use crate::table::{How, JoinKind, Keep, Table, memtable};
+    pub use crate::table::{AsOf, How, JoinKind, Keep, Table, memtable};
     pub use crate::value::Value;
 }
 

@@ -1,6 +1,7 @@
 //! Conformance runner: every ported Ibis case, on every backend, compared to
 //! goldens produced by Python Ibis (conformance/golden).
 
+mod asof;
 pub mod cases;
 pub mod client;
 mod dot_sql;
