@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,466 Ibis tests (1,205 expression cases, 261 procedures) + 22 TPC-H queries. DuckDB 1,463, Trino 1,427, Postgres 1,423, Polars 1,419, Spark 1,405, ClickHouse 1,361, SQLite 1,039, Impala 1,012, MySQL 989; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,463 of 1,675 applicable test ids (87%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,495 Ibis tests (1,215 expression cases, 280 procedures) + 22 TPC-H queries. DuckDB 1,482, Trino 1,454, Postgres 1,442, Polars 1,438, Spark 1,434, ClickHouse 1,388, SQLite 1,058, Impala 1,031, MySQL 998; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,492 of 1,674 applicable test ids (89%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -63,8 +63,9 @@ Coverage of the Ibis suite: 1,463 of 1,675 applicable test ids (87%); per module
   - [ ] `histogram` with a bin width or a base (Ibis `binwidth=`, `base=`)
   - [ ] ibis-polars: `random()` (needs a source of random numbers per row), `lshift`/`rshift` past bit 62 (they multiply and divide by a power of two)
   - [ ] Shifts by a negative count or by 64 and more differ between engines; untested
-- [x] test_string: 116 of 127 applicable ids. `translate`, `find_in_set`, `split`, `re_split`, `join`, `levenshtein`, `substitute`, slices and negative indexes, strip of all whitespace, pads that do not cut, the tests on accents and an emoji (69 ids)
-  - [ ] `test_parse_url` (10 ids): `protocol`, `authority`, `userinfo`, `host`, `file`, `path`, `query`, `fragment` of a URL. Ibis has none of them on DuckDB, so no goldens: procedures, on the engines with URL functions (ClickHouse, Trino, Impala, Spark) and a Rust function for SQLite
+- [x] test_string: 126 of 127 applicable ids. `translate`, `find_in_set`, `split`, `re_split`, `join`, `levenshtein`, `substitute`, slices and negative indexes, strip of all whitespace, pads that do not cut, the tests on accents and an emoji (69 ids)
+  - [x] `test_parse_url` (10 ids): `protocol`, `authority`, `userinfo`, `host`, `file`, `path`, `query`, `query_key`, `fragment`, as procedures on Trino, ClickHouse, Impala, Spark and SQLite (a Rust function)
+  - [ ] The SQLite URL function does not decode `%xx` or `+` in a query parameter's value (Ibis's, Python's `parse_qs`, does)
   - [ ] `test_string_methods_accents_and_emoji[find_in_set_w_comma]`: Ibis's docstring says an item with a comma is never found; DuckDB (and ibis-rs, which compares) finds it
   - [ ] `translate` and `levenshtein` on MySQL and Polars; `split` by a delimiter that is not a literal on Spark and Polars; a pattern per row for `re_split` on ClickHouse and Polars
   - [ ] ibis-clickhouse: `SUBSTRING` (so `substr`, `capitalize`, `left`) counts bytes; `substringUTF8` counts characters
@@ -111,7 +112,11 @@ Coverage of the Ibis suite: 1,463 of 1,675 applicable test ids (87%); per module
   - [ ] A relation that is read twice is written out twice (a self-join of a computed table computes it twice, and draws its `random()` and `uuid()` twice: `test_self_join_with_generated_keys` fails on every backend, where Ibis passes on DuckDB and Postgres). Write it once, as a common table expression: one scan instead of two where the engine materializes it
   - [ ] MySQL and SQLite merge a derived table into the query that reads it and evaluate `random()` once per mention (`test_impure_correlated`, `test_chained_selections`). `/*+ NO_MERGE(t) */` on MySQL and a `LIMIT -1` in the derived table on SQLite keep it whole
   - [ ] UUIDs on Polars (no type, no generator); a `uuid` column in `create_table` from Arrow data is untested on every backend; Arrow's canonical `arrow.uuid` extension type instead of text in results
-- [ ] Rest of test_array: `ibis.range` over timestamps (10 ids; needs an interval type), `test_repr_timestamp_array` (a repr test: not applicable)
+- [x] test_array: all applicable ids. `range` over timestamps (10 ids) is a rewrite to the integer range, date arithmetic and the array `map` and `filter`
+  - [ ] A range of timestamps takes a literal step of one unit (`interval(1, Hour)`, or its negation); a step that is a column, or of mixed units, is refused
+- [x] test_expr_caching (5 ids): `Cached::new(&con, &query)`, Ibis `table.cache()`
+  - [ ] Ibis caches by expression: a second `cache()` of the same expression is the same table. A `Cached` is cloned instead; two `Cached::new` of one query are two tables
+- [x] test_network (3 ids: `DataType::MacAddr`, `DataType::Inet`, text everywhere) and test_binary (1 id: a literal of bytes)
 - [ ] Nested types, loose ends: several `unnest`s in one projection on Trino and Spark (a join each today: a cross product, not DuckDB's side-by-side), a JSON type (Postgres `jsonb` columns that ibis-rs did not create come back as strings), Postgres arrays of arrays as JSONB
 - [ ] test_client (203 ids), in slices. These test the connection API, not expressions: they run as procedural tests per backend (`crates/ibis-conformance/src/client.rs`, ids `client::<module>::<pytest id>`, no goldens)
   - [x] Slice 1, table lifecycle: `Backend::{drop_table, insert, insert_from, rename_table, create_view, drop_view, create_empty_table}`; shared DDL text in `ibis_sql::ddl` (`SqlClient`, `sql_client_methods!`); each backend's loader split from its `create_table` so `insert` reuses it. 25 ids ported, passing on all nine backends (Polars: views unsupported)

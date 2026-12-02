@@ -1183,3 +1183,29 @@ Other things from the same batch:
   Kill by process id.
 - `timeout 280 bash run.sh` kills the script, not the test binary it
   started: look for leftover `ibis-conformance` processes after a timeout.
+
+## URL parts, timestamp ranges, cached tables, addresses and bytes
+
+- A range of timestamps did not need an interval literal in six dialects:
+  it is `range(0, n).map(i -> start + i * step).filter(t -> t < stop)`,
+  built in ibis-core from operations every backend with arrays already had.
+  The count `n` comes from `delta`, which counts whole units on some
+  engines and boundaries crossed on others (DuckDB's `date_diff`), so it is
+  two more than `|delta| / |step|` and the filter does the exact cut.
+- Trino's JSON protocol sends `varbinary` as base64 text. ibis-trino read it
+  as text and `conform_to` turned the text into bytes: wrong bytes, no error.
+  Nothing tested a binary result on Trino until `test_binary_literal`.
+- On Postgres a bare quoted literal has the type `unknown` until something
+  gives it one (`pg_typeof('x')`); the address literals are cast to `TEXT`.
+  On Trino the same literal is `varchar(17)`, the length of the text, which
+  is what Ibis's table of type names expects, so no cast there.
+- DuckDB writes a blob literal one escape per byte (`'\x41\x42'::BLOB`),
+  Postgres one escape and then hex (`'\x4142'::BYTEA`); `X'4142'` is right
+  for SQLite, MySQL, Trino and Spark.
+- A provided method of the `Backend` trait cannot hand `self` to something
+  that keeps a `&dyn Backend` (`Self` may be unsized there), so `Cached` is
+  made by `Cached::new(&con, &query)` and not by a `con.cache(&query)`.
+- ClickHouse's `domain()` is thrown by a password in the URL, and Trino has
+  no function for the user or the authority: the same expected failures as
+  Ibis's. Hive's `parse_url` (Impala, Spark) has every part.
+
