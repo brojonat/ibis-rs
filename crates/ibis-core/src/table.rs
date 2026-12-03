@@ -171,6 +171,10 @@ pub enum JoinKind {
     Outer,
     Semi,
     Anti,
+    /// The first row with the first, the second with the second (Ibis
+    /// `how="positional"`): no condition, and the tables as their engine
+    /// stores them. DuckDB and Polars only, as in Ibis.
+    Positional,
 }
 
 /// Which row of the right table `Table::asof_join` gives a row of the left.
@@ -1352,6 +1356,9 @@ impl Table {
             }
             predicates.push(e);
         }
+        if how == JoinKind::Positional && !predicates.is_empty() {
+            return invalid("a positional join pairs rows by where they are, and takes no condition".to_string());
+        }
         // Same-named key pairs `l.k = r.k` (inner joins emit `k` once).
         let shared: Vec<String> = predicates
             .iter()
@@ -1386,6 +1393,13 @@ impl Table {
         }
         check_unique(&fields)?;
         Ok(self.wrap(RelOp::Join { left: l.clone(), right: r.clone(), how, predicates, outputs }, Schema::new(fields)))
+    }
+
+    /// The first row of this table with the first of `right`, the second
+    /// with the second (Ibis `join(how="positional")`), as each engine
+    /// stores them. DuckDB and Polars only.
+    pub fn positional_join(&self, right: &Table) -> Result<Table> {
+        self.join(right, Vec::<JoinPred>::new(), JoinKind::Positional)
     }
 
     /// Each row with the nearest row of `right` (Ibis `asof_join`): the one

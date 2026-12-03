@@ -344,6 +344,8 @@ pub enum Func {
     Hash,
     /// The SHA-256 of a string, as 64 hexadecimal digits.
     HexDigest,
+    /// `hash_bytes(x)`: the 32 bytes of the SHA-256 of a string.
+    HashBytes,
     // arrays. Positions are **0-based** everywhere, as in Ibis.
     /// `array(a, b, ...)`: an array of the arguments.
     Array,
@@ -525,6 +527,9 @@ pub struct Frame {
     pub rows: bool,
     pub start: Bound,
     pub end: Bound,
+    /// For a RANGE frame over a timestamp or a date: the unit of time the
+    /// bounds count. `None` where they are numbers, or rows.
+    pub unit: Option<IntervalUnit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -886,6 +891,7 @@ impl WindowSpec {
             rows: true,
             start: preceding.map_or(Bound::Unbounded, |n| if n == 0 { Bound::CurrentRow } else { Bound::Preceding(n) }),
             end: following.map_or(Bound::Unbounded, |n| if n == 0 { Bound::CurrentRow } else { Bound::Following(n) }),
+            unit: None,
         });
         self
     }
@@ -897,6 +903,18 @@ impl WindowSpec {
         self = self.rows(preceding, following);
         if let Some(frame) = &mut self.frame {
             frame.rows = false;
+        }
+        self
+    }
+    /// RANGE frame over the one `order_by` key, which is a timestamp or a
+    /// date: the rows no more than `preceding` `unit`s before this row's
+    /// and `following` after (Ibis `range=(-ibis.interval(seconds=10), 0)`).
+    /// Where the engine takes an interval for a bound of a frame: DuckDB,
+    /// Postgres, Trino and Spark.
+    pub fn range_by(mut self, unit: IntervalUnit, preceding: Option<u64>, following: Option<u64>) -> Self {
+        self = self.range(preceding, following);
+        if let Some(frame) = &mut self.frame {
+            frame.unit = Some(unit);
         }
         self
     }
@@ -1156,6 +1174,10 @@ impl Expr {
     /// The SHA-256 of this string as hexadecimal digits (Ibis `hexdigest`).
     pub fn hexdigest(self) -> Expr {
         func(Func::HexDigest, vec![self])
+    }
+    /// The SHA-256 of this string as its 32 bytes (Ibis `hashbytes`).
+    pub fn hashbytes(self) -> Expr {
+        func(Func::HashBytes, vec![self])
     }
     /// Each character found in `from` replaced by the character at the
     /// same place in `to` (Ibis `translate`).
@@ -2823,11 +2845,11 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
         }
         TypeOf => T::String,
         Hash => T::Int64,
-        HexDigest => {
+        HexDigest | HashBytes => {
             if first != T::String && first != T::Null {
-                return invalid(format!("hexdigest needs a string, got {first}"));
+                return invalid(format!("{f:?} needs a string, got {first}"));
             }
-            T::String
+            if f == HexDigest { T::String } else { T::Binary }
         }
         UrlProtocol | UrlAuthority | UrlUserinfo | UrlHost | UrlFile | UrlPath | UrlQuery | UrlFragment => {
             if let Some(t) = ts.iter().find(|t| **t != T::String && **t != T::Null) {

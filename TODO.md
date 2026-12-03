@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,538 Ibis tests (1,223 expression cases, 315 procedures) + 22 TPC-H queries. DuckDB 1,520, Trino 1,490, Postgres 1,481, Spark 1,463, Polars 1,453, ClickHouse 1,408, SQLite 1,097, Impala 1,050, MySQL 1,033; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,535 of 1,671 applicable test ids (92%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,543 Ibis tests (1,223 expression cases, 320 procedures) + 22 TPC-H queries. DuckDB 1,525, Trino 1,494, Postgres 1,485, Spark 1,467, Polars 1,456, ClickHouse 1,411, SQLite 1,099, Impala 1,052, MySQL 1,036; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,540 of 1,668 applicable test ids (92%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -74,7 +74,7 @@ Coverage of the Ibis suite: 1,535 of 1,671 applicable test ids (92%); per module
   - [ ] ibis-clickhouse: `SUBSTRING` (so `substr`, `capitalize`, `left`) counts bytes; `substringUTF8` counts characters
   - [ ] Revisit `test_empty_array_string_join`: it is a hand-written procedure (`crates/ibis-conformance/src/strings.rs`) that asserts NULL, as the Ibis test does, and ibis-rs wraps `ARRAY_TO_STRING` in a `CASE WHEN LEN(x) = 0 THEN NULL` on DuckDB to give it. But DuckDB 2 itself answers `''`, so here ibis-rs differs from what Python Ibis 12 returns on DuckDB 2.0.1 (where the Ibis test, which asserts NULL, presumably fails). Decide which is right when Ibis settles it (follow upstream's fix or mark), and whether the other engines should say NULL or `''`
   - [ ] `join` on SQLite before 3.44 (no `CONCAT_WS`); `strip` takes off Unicode whitespace on Polars and the six ASCII characters elsewhere
-- [ ] test_generic (3 ids left of 230 applicable: `test_hashbytes` and the two of `test_memtable_construct_from_polars`)
+- [ ] test_generic (2 ids left of 230 applicable: the two of `test_memtable_construct_from_polars`)
   - [x] Literals of NULL and booleans, `identical_to`, a window in `filter`, `try_cast`, `typeof_`, `hash`, `hexdigest`, casts of arrays and structs, and the plain select, sort and union tests (34 ids)
   - [x] Table slices with negative bounds (`Table::slice`: 13 ids), `sample` by row (3), `order_by([random()])` (1)
   - [x] `sample` by block and with a seed (`Table::sample_with`, `RelOp::Sample`: 3 ids). Spark and Impala have a `TABLESAMPLE` too (before the alias on Spark; stored tables and blocks only on Impala) and sample by the filter for now
@@ -86,13 +86,15 @@ Coverage of the Ibis suite: 1,535 of 1,671 applicable test ids (92%); per module
   - [ ] `pivot_wider` takes the names of the new columns (Ibis queries for them while building); Ibis's `names_prefix`, `names_sep`, `values_fill` and several `values_from` columns are not ported. `pivot_longer`'s `names_pattern`, `names_transform` and `values_transform` neither
   - [ ] `distinct_on` on MySQL and Impala (no `first`/`last` aggregate: a `ROW_NUMBER` per group would do, given an order)
   - [ ] `test_memtable_construct_from_polars` (2 ids: a memtable from a Polars `DataFrame`, for ibis-polars; with the four `[polars ...]` ids of `test_create_table_in_memory` in test_client). `Table::of` (a table of one row of values, `test_named_literal`) is a one-row memtable underneath, so it is staged like one: a `SELECT` with no `FROM` would need a relation of its own
-  - [ ] `hashbytes` (binary digests; no golden, DuckDB has none in Ibis), `hexdigest` and `hashbytes` with another algorithm than SHA-256, and on SQLite and Polars (needs a SHA-256 in Rust: a dependency)
+  - [x] `hashbytes` (SHA-256 as bytes, every SQL backend but SQLite)
+  - [ ] ibis-impala: a result column of bytes is read as text, so bytes that are not UTF-8 are garbled (`test_hashbytes` is an expected failure there). ClickHouse had the same and now asks for the column as hexadecimal digits; bytes inside an array or a struct are still text on both
+  - [ ] `hexdigest` and `hashbytes` with another algorithm than SHA-256, and on SQLite and Polars (needs a SHA-256 in Rust: a dependency)
   - [ ] `try_cast` on Postgres, MySQL and SQLite (a test of the text before the cast would do for numbers)
   - [x] `test_column_fill_null[nan_col]` (SQLite only), `test_literal_na[time]`, `test_try_cast[2023-01-01 00:00:00-int-1672531200]` (ClickHouse only)
 - [x] test_param: all 21 ids. `param(dtype)` and `Table::bind`
   - [ ] An expression with a parameter left unbound compiles to SQL that names it (`_param_3`), and the engine reports an unknown column: the compiler should say which parameter has no value
   - [ ] `Backend::execute_with(table, values)` as a shorthand for `execute(&table.bind(values)?)`; a statement prepared once and run with several values
-- [x] test_window: all but one of the applicable ids. `WindowSpec::range` (a frame over a range of values), `lag`/`lead`/`ntile` over a window with no order (checked up to ordering), a window ordered by a constant, a running sum over a tie, `percent_rank` partitioned by an expression; the six UDF ids are not applicable
+- [x] test_window: all applicable ids. `WindowSpec::range_by` is a frame bounded by a length of time (`test_range_expression_bounds`); MySQL could run it with a sort key that needs no second key to put NULLs last. `WindowSpec::range` (a frame over a range of values), `lag`/`lead`/`ntile` over a window with no order (checked up to ordering), a window ordered by a constant, a running sum over a tie, `percent_rank` partitioned by an expression; the six UDF ids are not applicable
   - [ ] `test_range_expression_bounds`: a range frame whose bounds are intervals over a timestamp order (`range=(-interval(seconds=10), 0)`); `Bound` holds a row count only
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
@@ -142,12 +144,12 @@ Coverage of the Ibis suite: 1,535 of 1,671 applicable test ids (92%); per module
   - [x] Slice 4: `ibis.memtable`: test_in_memory_table (5), the filter, aggregate and self-join of one, test_insert_from_memtable, test_create_table_in_memory from Arrow batches and from a memtable (4). 25 of test_client's 78 applicable ids are still missing
   - [ ] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `Polars::register` takes a `DataFrame`; the other backends would need it as Arrow
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test
-  - [ ] Still to decide: `test_from_connection` (wrapping a driver connection: `Postgres::new(client)` exists), `test_schema_with_caching`, `test_close_connection`, `test_connect_url`
+  - [ ] Still to decide: `test_from_connection` (2 ids; wrapping a driver connection: `Postgres::new(client)` exists, and each backend would need its own). `test_schema_with_caching` and `test_connect_url[postgresql]` are ported; `test_close_connection` and the two Spark-session ids of `test_connect_url` are not applicable
 - [x] test_dot_sql: `Table::alias`, `Backend::sql_over` (Ibis `t.sql`), `Table::as_scalar`. 15 ids ported as procedures (`crates/ibis-conformance/src/dot_sql.rs`), passing on all nine backends; 45 ids not applicable (sqlglot transpiling between dialects, a repr test)
   - [ ] `test_order_by_no_projection` reads awards_players, not Ibis's astronauts table (not among the fixtures): load astronauts and use it
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
   - [ ] `con.sql(query, schema)` on the `Backend` trait for an explicit schema (today: `Table::sql(query, schema)` directly)
-- [ ] test_join: one id left of 85 applicable, `test_positional_join` (rows joined by position: DuckDB's `POSITIONAL JOIN`, a horizontal concat on Polars; Ibis has it on those two only)
+- [x] test_join: all 85 applicable ids. `JoinKind::Positional` (`test_positional_join`) is DuckDB's `POSITIONAL JOIN` and a horizontal concatenation on Polars; Ibis has it on those two only
 - [x] test_column: `test_rowid` (`rowid()`, DuckDB and SQLite, as in Ibis). It reads the `rowid` of the table in the `FROM`, so over a query (a filter that became a subquery) the engine reports an unknown column
 - [ ] TPC-DS (100 ids): Ibis's queries, like TPC-H
 - [ ] `GroupedTable.order_by().mutate()`

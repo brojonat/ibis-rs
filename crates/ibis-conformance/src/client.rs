@@ -601,6 +601,41 @@ pub fn all() -> Vec<ClientCase> {
         c.module = "test_join";
         v.push(c.notimpl(&["sqlite"]));
     }
+    // Another connection to the same backend runs a query. (Ibis's test
+    // connects by a Postgres URL whatever backend is under test; here it
+    // is the URL, or the in-process engine, of the backend under test.)
+    v.push(case("test_connect_url[postgresql]", |b, _| {
+        let con = crate::open(b.name())?;
+        let got = rows(con.as_ref(), &Table::of([lit(1).name("one")])?)?;
+        check(got == [[Value::Int(1)]], || format!("want 1, got {got:?}"))
+    }));
+    // Two results kept as tables keep the columns of their queries, in
+    // each query's order.
+    v.push(case("test_schema_with_caching", |b, target| {
+        let five = target.fx.alltypes.limit(5, 0);
+        for columns in [["bigint_col", "string_col"], ["string_col", "bigint_col"]] {
+            let query = five.select(columns)?;
+            let cached = ibis_core::Cached::new(b, &query)?;
+            check(cached.schema() == query.schema(), || {
+                format!("the cached table is {}, the query {}", cached.schema(), query.schema())
+            })?;
+        }
+        Ok(())
+    }));
+    // Rows joined by where they are. DuckDB and Polars only: Ibis marks
+    // every other backend `never` ("users can implement this with
+    // ibis.row_number()").
+    let mut c = case("test_positional_join", |b, _| {
+        let column = |xs: [i64; 3]| Table::from_rows(&["x"], &xs.map(|x| vec![Value::Int(x)]));
+        let joined = column([1, 2, 3])?.positional_join(&column([3, 2, 1])?)?;
+        let names: Vec<&str> = joined.schema().names().collect();
+        check(names == ["x", "x_right"], || format!("the columns are {names:?}"))?;
+        let got = rows(b, &joined)?;
+        let want = [[1, 3], [2, 2], [3, 1]].map(|pair| pair.map(Value::Int).to_vec());
+        check(got == want, || format!("want {want:?}, got {got:?}"))
+    });
+    c.module = "test_join";
+    v.push(c.notimpl(&["sqlite", "postgres", "mysql", "clickhouse", "trino", "spark", "impala"]));
     // ibis/backends/tests/test_column.py: the number an engine gives each
     // row of a stored table, under the name `rowid` or another. DuckDB and
     // SQLite have one (as in Ibis).

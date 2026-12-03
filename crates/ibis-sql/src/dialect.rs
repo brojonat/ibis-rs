@@ -186,6 +186,11 @@ pub trait Dialect: Send + Sync {
         true
     }
 
+    /// Whether the engine has `POSITIONAL JOIN`.
+    fn supports_positional_join(&self) -> bool {
+        false
+    }
+
     /// Whether a stored table has a `rowid` column that numbers its rows.
     fn has_rowid(&self) -> bool {
         false

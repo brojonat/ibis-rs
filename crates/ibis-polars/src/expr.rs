@@ -405,7 +405,7 @@ impl Tx<'_> {
             TryCast => x.cast(t),
             // an unsigned 64-bit hash, brought into the range of an int64
             Hash => (x.hash(0, 0, 0, 0) % pl::lit(1u64 << 63)).cast(pl::DataType::Int64),
-            TypeOf | HexDigest => return unsupported(format!("{f:?}")),
+            TypeOf | HexDigest | HashBytes => return unsupported(format!("{f:?}")),
             BitwiseAnd => x.cast(t.clone()).and(a[1].clone().cast(t)),
             BitwiseOr => x.cast(t.clone()).or(a[1].clone().cast(t)),
             BitwiseXor => x.cast(t.clone()).xor(a[1].clone().cast(t)),

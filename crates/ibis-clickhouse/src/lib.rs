@@ -388,6 +388,12 @@ impl SqlClient for ClickHouse {
     }
 }
 
+/// The bytes that hexadecimal digits spell; a digit that is none is dropped.
+fn unhex(digits: &str) -> Vec<u8> {
+    let nibbles: Vec<u8> = digits.chars().filter_map(|c| c.to_digit(16).map(|d| d as u8)).collect();
+    nibbles.as_chunks::<2>().0.iter().map(|pair| pair[0] << 4 | pair[1]).collect()
+}
+
 impl Backend for ClickHouse {
     ibis_sql::sql_client_methods!();
     fn name(&self) -> &str {
@@ -402,11 +408,34 @@ impl Backend for ClickHouse {
         ibis_sql::ddl::with_memtables(self, table, |table| {
             let sql = self.compile(table)?;
             let schema = table.schema();
-            let rows = if schema.fields.iter().any(|f| f.dtype.is_nested()) {
+            // Results arrive as text, which bytes need not be: a column of
+            // bytes is asked for as its hexadecimal digits.
+            let bytes: Vec<usize> = (0..schema.len()).filter(|i| schema.fields[*i].dtype == DataType::Binary).collect();
+            let sql = if bytes.is_empty() {
+                sql
+            } else {
+                let items: Vec<String> = schema
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        let name = ClickHouseDialect.quote_ident(&f.name);
+                        if f.dtype == DataType::Binary { format!("hex({name}) AS {name}") } else { name }
+                    })
+                    .collect();
+                format!("SELECT {} FROM ({sql})", items.join(", "))
+            };
+            let mut rows = if schema.fields.iter().any(|f| f.dtype.is_nested()) {
                 self.json_rows(&sql, schema)?
             } else {
                 self.raw_sql(&sql)?
             };
+            for row in &mut rows {
+                for i in &bytes {
+                    if let Value::String(digits) = &row[*i] {
+                        row[*i] = Value::Binary(unhex(digits));
+                    }
+                }
+            }
             Ok(vec![rows_to_batch(schema, &rows)?])
         })
     }

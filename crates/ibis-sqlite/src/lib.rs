@@ -248,7 +248,7 @@ impl Dialect for SqliteDialect {
             Func::Lower => Some(format!("ibis_lower({})", a(0)?)),
             Func::IdenticalTo => Some(format!("({} IS {})", a(0)?, a(1)?)),
             // CAST gives 0 for text that is no number, and there is no SHA-256
-            Func::TryCast | Func::HexDigest => {
+            Func::TryCast | Func::HexDigest | Func::HashBytes => {
                 return Err(Error::Unsupported { backend: "sqlite".into(), op: format!("{f:?}") });
             }
             // a function this crate registers on the connection (polyfill.rs)

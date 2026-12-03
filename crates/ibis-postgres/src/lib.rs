@@ -208,6 +208,7 @@ impl Dialect for PostgresDialect {
             Func::TypeOf => Some(format!("CAST(PG_TYPEOF({}) AS TEXT)", a(0)?)),
             Func::Hash => Some(format!("HASHTEXTEXTENDED(CAST({} AS TEXT), 0)", a(0)?)),
             Func::HexDigest => Some(format!("ENCODE(SHA256(CONVERT_TO({}, 'UTF8')), 'hex')", a(0)?)),
+            Func::HashBytes => Some(format!("SHA256(CONVERT_TO({}, 'UTF8'))", a(0)?)),
             Func::IsInf => {
                 let x = a(0)?;
                 Some(format!(

@@ -61,7 +61,7 @@ fn an_op_polars_cannot_run_is_reported_as_unsupported() -> Result<()> {
     let (con, t) = orders()?;
     // a RANGE frame, which the backend does not translate
     let mut w = WindowSpec::new().order_by([asc("amount")]);
-    w.frame = Some(Frame { rows: false, start: Bound::Preceding(1), end: Bound::CurrentRow });
+    w.frame = Some(Frame { rows: false, start: Bound::Preceding(1), end: Bound::CurrentRow, unit: None });
     let expr = t.select([col("amount").sum().over(w).name("s")])?;
     match con.execute(&expr) {
         Err(Error::Unsupported { backend, .. }) => assert_eq!(backend, "polars"),

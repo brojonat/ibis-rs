@@ -521,6 +521,10 @@ impl RelCompiler<'_> {
                             a,
                         ));
                     }
+                    JoinKind::Positional if !self.d.supports_positional_join() => {
+                        return unsupported(self.d, "a positional join");
+                    }
+                    JoinKind::Positional => Select::from(format!("{lsrc} POSITIONAL JOIN {rsrc}")),
                     _ => {
                         let kw = match how {
                             JoinKind::Inner => "INNER JOIN",
@@ -1314,6 +1318,8 @@ impl ExprCompiler<'_> {
             // HASH is unsigned: the same 64 bits, read as signed
             Hash => format!("CAST(CAST(HASH({x}) AS BIT) AS BIGINT)"),
             HexDigest => format!("SHA256({x})"),
+            // the digits of the digest, as the bytes they spell
+            HashBytes => format!("UNHEX({})", self.sql(&Expr::Func(Func::HexDigest, args.to_vec()))?),
             IsInf => format!("ISINF({x})"),
             Clip => {
                 let open = |e: &Expr| matches!(e, Expr::Literal(Value::Null, _));
@@ -1521,11 +1527,16 @@ impl ExprCompiler<'_> {
             parts.push(format!("ORDER BY {order}"));
         }
         if let Some(fr) = &spec.frame {
+            // a count of rows or of the key's values, or a length of time
+            let by = |n: &u64| match fr.unit {
+                Some(unit) => format!("INTERVAL '{n}' {}", interval_unit_name(unit)),
+                None => n.to_string(),
+            };
             let b = |b: &Bound| match b {
                 Bound::Unbounded => None,
-                Bound::Preceding(n) => Some(format!("{n} PRECEDING")),
+                Bound::Preceding(n) => Some(format!("{} PRECEDING", by(n))),
                 Bound::CurrentRow => Some("CURRENT ROW".into()),
-                Bound::Following(n) => Some(format!("{n} FOLLOWING")),
+                Bound::Following(n) => Some(format!("{} FOLLOWING", by(n))),
             };
             let start = b(&fr.start).unwrap_or_else(|| "UNBOUNDED PRECEDING".into());
             let end = b(&fr.end).unwrap_or_else(|| "UNBOUNDED FOLLOWING".into());

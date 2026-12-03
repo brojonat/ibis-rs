@@ -1315,3 +1315,27 @@ Other things from the same batch:
 - `TRY_CAST` of a `TIMESTAMP_NTZ` to an integer does not resolve on Spark
   (Ibis's Spark timestamp is the kind with a zone, which casts), so
   `test_try_cast[...-int-1672531200]` passes on ClickHouse alone here.
+
+## Frames by time, joins by position, digests
+
+- MySQL takes an interval as the bound of a RANGE frame, but only with
+  exactly one sort key ("requires exactly one ORDER BY expression"), and
+  NULLs are put last there with a second key (`x IS NULL, x`). So the frame
+  fails on MySQL for a reason that is ours, not the engine's: a sort key
+  that needs no NULL ordering (a column that is `NOT NULL`, or the engine's
+  default asked for) would pass.
+- The ClickHouse client reads a result as a UTF-8 string, so one column of
+  arbitrary bytes failed the whole query with "stream did not contain
+  valid UTF-8". The byte literal test did not catch it (its bytes are
+  ASCII); a SHA-256 did. A top-level column of bytes is now selected as
+  `hex(...)` around the query and decoded. Bytes inside an array or a
+  struct still travel as JSON text.
+- Polars panics (`assertion failed: *precision <= 38`) when asked for a
+  decimal type of more digits, deep inside `to_pl`. A panic takes the whole
+  harness run with it (exit 101, no summary line), so a type an engine
+  cannot hold has to be refused before it is built.
+- `impl From<&str> for Expr` is a column reference. Widening a parameter
+  from `&str` to `impl Into<Expr>` silently turns every literal argument
+  into a column name; `IntoOperand` is the trait for "a value, or an
+  expression". Only the full run caught it (the filtered runs covered the
+  new case, not the old one).

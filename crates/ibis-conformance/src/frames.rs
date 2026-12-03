@@ -95,5 +95,37 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         })
     }));
 
+    // A frame of the rows within ten seconds before this one's: where the
+    // bound of a frame may be an interval. Ibis's test asks only that every
+    // row comes back; the sums are checked here too (every row is within
+    // the same tenth of a second, so each sum is a running total). MySQL
+    // wants one sort key for such a frame, and NULLs are put last there
+    // with a second.
+    v.push(
+        test("test_range_expression_bounds", |b, _| {
+            let quotes = [(23, "GOOG", 720.50), (23, "MSFT", 51.95), (30, "MSFT", 51.97), (41, "MSFT", 51.99)];
+            let more = [(48, "GOOG", 720.50), (49, "AAPL", 97.99), (72, "GOOG", 720.50), (75, "MSFT", 52.01)];
+            let data: Vec<Vec<Value>> = quotes
+                .iter()
+                .chain(&more)
+                .map(|(millis, ticker, bid)| {
+                    let at = ibis_core::convert::parse_timestamp(&format!("2016-05-25 13:30:00.{millis:03}"));
+                    vec![Value::Timestamp(at.expect("a timestamp")), Value::from(*ticker), Value::Float(*bid)]
+                })
+                .collect();
+            let t = Table::from_rows(&["time", "ticker", "bid"], &data)?;
+            let window = WindowSpec::new().order_by([asc("time")]).range_by(IntervalUnit::Second, Some(10), Some(0));
+            let total = col("bid").sum().over(window).name("total_bid_amount");
+            let got = rows(b, &t.select([col("ticker"), col("time"), total])?.order_by(["time", "ticker"])?)?;
+            let last = got.last().map(|row| row[2].clone());
+            let all: f64 = quotes.iter().chain(&more).map(|q| q.2).sum();
+            let whole = matches!(last, Some(Value::Float(sum)) if (sum - all).abs() < 1e-6);
+            check(got.len() == 8 && whole, || {
+                format!("want 8 rows ending in {all}, got {} ending in {last:?}", got.len())
+            })
+        })
+        .notimpl(&["sqlite", "polars", "mysql", "clickhouse", "impala"]),
+    );
+
     v
 }

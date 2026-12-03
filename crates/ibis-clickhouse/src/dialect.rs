@@ -256,6 +256,7 @@ impl Dialect for ClickHouseDialect {
             Func::TypeOf => Some(format!("toTypeName({})", a(0)?)),
             Func::Hash => Some(format!("reinterpretAsInt64(sipHash64({}))", a(0)?)),
             Func::HexDigest => Some(format!("lower(hex(SHA256({})))", a(0)?)),
+            Func::HashBytes => Some(format!("SHA256({})", a(0)?)),
             Func::IsInf => Some(format!("isInfinite({})", a(0)?)),
             Func::Cot => Some(format!("(1 / tan({}))", a(0)?)),
             Func::DayOfWeekIndex => return cast(format!("toDayOfWeek({}) - 1", a(0)?), DataType::Int16),

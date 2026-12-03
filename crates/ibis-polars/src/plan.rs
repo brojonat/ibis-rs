@@ -495,6 +495,15 @@ impl Planner<'_> {
         }
 
         let kind = match how {
+            // side by side: the columns of each are already told apart by a prefix
+            JoinKind::Positional => {
+                let joined = pl::concat_lf_horizontal([l, r], Default::default()).map_err(crate::pl_err)?;
+                let out = outputs.iter().map(|(name, side, src)| {
+                    let prefix = if *side == Side::Left { LEFT } else { RIGHT };
+                    pl::col(format!("{prefix}{src}")).alias(name.as_str())
+                });
+                return Ok(joined.select(out.collect::<Vec<_>>()));
+            }
             JoinKind::Inner => pl::JoinType::Inner,
             JoinKind::Left => pl::JoinType::Left,
             JoinKind::Right => pl::JoinType::Right,

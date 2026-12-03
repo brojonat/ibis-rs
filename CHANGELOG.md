@@ -123,6 +123,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Decimals of more than 38 digits: `DataType::Decimal` with a precision past 38 is Arrow's `Decimal256`, on Postgres, ClickHouse and SQLite. The value still travels as a float.
 - `"float16"` parses as `float32`: no engine has a half-precision float.
 - Conformance: 11 more ids of `test_temporal` (times of day, interval values, a pattern from a column, truncation to nanoseconds), 9 of `test_generic` (a NULL time, a named literal, samples by block and with a seed, NaN filled like a NULL, a timestamp `try_cast` to an integer), 2 of `test_numeric` (a half-precision literal, a decimal of 76 digits), `test_to_pyarrow_decimal[decimal256]` and `test_rowid`. The three decimal literals that are infinite or NaN are not applicable (an Arrow decimal is neither).
+- `WindowSpec::range_by(unit, preceding, following)` (Ibis `range=(-ibis.interval(seconds=10), 0)`): a RANGE frame over a timestamp or date key, bounded by lengths of time. `Frame::unit`. On DuckDB, Postgres, Trino and Spark.
+- `JoinKind::Positional` and `Table::positional_join(right)` (Ibis `how="positional"`): the first row with the first, the second with the second. DuckDB (`POSITIONAL JOIN`, `Dialect::supports_positional_join`) and Polars (a horizontal concatenation), as in Ibis.
+- `Expr::hashbytes()` (Ibis `hashbytes`): the SHA-256 of a string as its 32 bytes (`Func::HashBytes`), on every SQL backend but SQLite; Ibis has it on ClickHouse alone of these.
+- Conformance: `test_range_expression_bounds`, `test_positional_join`, `test_hashbytes`, `test_connect_url[postgresql]` (as another connection to the backend under test) and `test_schema_with_caching`. `test_close_connection` and the two `test_connect_url` ids that start a local Spark session are not applicable.
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -179,6 +183,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - **Breaking:** `DataType::Interval(unit).to_arrow()` is a duration (a year-month interval for months and longer); it was Arrow's month-day-nanosecond interval, which nothing produced. `ibis_sql::default_type_name` names an interval `BIGINT`; it was `Unsupported`. An interval that is not moving a date compiles to its count; it was `Unsupported` ("an interval outside date arithmetic").
 - `Backend::table` reports a `time` column as `DataType::Time` on Postgres, MySQL, Trino and SQLite.
 - A selection over a selection writes a constant of the lower one in place of the column where it is used in an expression, so the SQL of such queries changes (`'%Y%m%d'` where it said `'%Y%m' || t0."suffix"`).
+- **Breaking:** `JoinKind` gains `Positional`, `Func` gains `HashBytes`, and `Frame` gains the field `unit`.
+- ibis-clickhouse: a column of bytes in a result is its bytes whatever they are. The client reads results as text, so bytes that are not UTF-8 failed the whole query ("stream did not contain valid UTF-8"); such a column is now asked for as hexadecimal digits and decoded.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 
