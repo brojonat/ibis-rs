@@ -109,13 +109,16 @@ impl Dialect for ClickHouseDialect {
             DataType::Timestamp { tz: None } => "DateTime64(6)".into(),
             DataType::Timestamp { tz: Some(tz) } => format!("DateTime64(6, {})", quote_str(tz)),
             DataType::Array(_) | DataType::Struct(_) | DataType::Map(..) => unreachable!("named above"),
-            DataType::Interval(_) => return unsupported(format!("the type {t}")),
+            DataType::Time => return unsupported("a time of day"),
+            // an interval is the count of its unit
+            DataType::Interval(_) => "Int64".into(),
         };
         Ok(format!("Nullable({name})"))
     }
 
     fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
         Ok(match v {
+            Value::Time(_) => return unsupported("a time of day"),
             // the default spelling: a cast to the type
             Value::String(_) if *t == DataType::Uuid => None,
             // the engine has a type for each kind of address

@@ -154,6 +154,23 @@ impl Dialect for PostgresDialect {
                     _ => format!("CAST(TO_TIMESTAMP({x}, {fmt}) AS TIMESTAMP)"),
                 })
             }
+            Func::StringToTime => {
+                let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
+                    return Err(Error::Unsupported {
+                        backend: "postgres".into(),
+                        op: "a string parsed by a non-literal format".into(),
+                    });
+                };
+                let (x, fmt) = (a(0)?, quote_str(&to_char_format(fmt)?));
+                Some(format!("CAST(CAST(TO_TIMESTAMP({x}, {fmt}) AS TIMESTAMP) AS TIME)"))
+            }
+            // MAKE_TIME(integer, integer, double precision), and nothing wider
+            Func::TimeFromHms => Some(format!(
+                "MAKE_TIME(CAST({} AS INTEGER), CAST({} AS INTEGER), CAST({} AS DOUBLE PRECISION))",
+                a(0)?,
+                a(1)?,
+                a(2)?
+            )),
             Func::IsoYear => Some(format!("CAST(EXTRACT(ISOYEAR FROM {}) AS INTEGER)", a(0)?)),
             Func::EpochSeconds => Some(format!("CAST(FLOOR(EXTRACT(EPOCH FROM {})) AS INTEGER)", a(0)?)),
             Func::RegexSearch => Some(format!("({} ~ {})", a(0)?, a(1)?)),
@@ -439,6 +456,7 @@ fn parse_type(name: &str, precision: Option<i32>, scale: Option<i32>) -> DataTyp
             _ => DataType::Float64,
         },
         "date" => DataType::Date,
+        "time without time zone" => DataType::Time,
         "timestamp without time zone" => DataType::Timestamp { tz: None },
         "timestamp with time zone" => DataType::Timestamp { tz: Some("UTC".into()) },
         "bytea" => DataType::Binary,
@@ -524,6 +542,11 @@ fn get<'a, T: FromSql<'a>>(row: &'a Row, i: usize) -> Result<Option<T>> {
     row.try_get::<_, Option<T>>(i).map_err(|e| exec_err("<decode>", e))
 }
 
+fn micros_of_day(t: chrono::NaiveTime) -> i64 {
+    use chrono::Timelike;
+    t.num_seconds_from_midnight() as i64 * 1_000_000 + (t.nanosecond() / 1_000) as i64
+}
+
 fn epoch() -> NaiveDate {
     NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
 }
@@ -543,6 +566,7 @@ fn cell(row: &Row, i: usize) -> Result<Value> {
         }
         Type::BYTEA => get::<Vec<u8>>(row, i)?.map(Value::Binary),
         Type::DATE => get::<NaiveDate>(row, i)?.map(|d| Value::Date((d - epoch()).num_days() as i32)),
+        Type::TIME => get::<chrono::NaiveTime>(row, i)?.map(|t| Value::Time(micros_of_day(t))),
         Type::TIMESTAMP => get::<NaiveDateTime>(row, i)?.map(|t| Value::Timestamp(t.and_utc().timestamp_micros())),
         Type::TIMESTAMPTZ => {
             get::<chrono::DateTime<chrono::Utc>>(row, i)?.map(|t| Value::Timestamp(t.timestamp_micros()))
@@ -637,6 +661,7 @@ fn array_element(v: &Value) -> String {
         Value::Binary(b) => q(&format!("\\x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
         Value::Date(d) => q(&format_date(*d)),
         Value::Timestamp(t) => q(&format_timestamp(*t)),
+        Value::Time(t) => q(&ibis_core::convert::format_time(*t)),
         Value::Array(items) => format!("{{{}}}", items.iter().map(array_element).collect::<Vec<_>>().join(",")),
         json @ (Value::Struct(_) | Value::Map(_)) => q(&value_to_json(json).to_string()),
     }
@@ -657,6 +682,7 @@ fn csv_field(v: &Value) -> String {
         Value::Binary(b) => q(&format!("\\x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
         Value::Date(d) => format_date(*d),
         Value::Timestamp(t) => format_timestamp(*t),
+        Value::Time(t) => ibis_core::convert::format_time(*t),
         Value::Array(_) => q(&array_element(v)),
         Value::Struct(_) | Value::Map(_) => q(&value_to_json(v).to_string()),
     }

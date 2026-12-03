@@ -278,13 +278,16 @@ pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {
         Uuid => "UUID".into(),
         Json => "JSON".into(),
         Date => "DATE".into(),
+        Time => "TIME".into(),
         Timestamp { tz: None } => "TIMESTAMP".into(),
         Timestamp { tz: Some(_) } => {
             return Err(ibis_core::Error::Unsupported { backend: backend.into(), op: "timestamp with tz".into() });
         }
+        // an interval is the count of its unit
+        Interval(_) => "BIGINT".into(),
         // Each engine that has them names them its own way, in
-        // `Dialect::type_name`. No column holds an interval yet.
-        Array(_) | Struct(_) | Map(..) | Interval(_) => {
+        // `Dialect::type_name`.
+        Array(_) | Struct(_) | Map(..) => {
             return Err(ibis_core::Error::Unsupported { backend: backend.into(), op: format!("the type {t}") });
         }
     })

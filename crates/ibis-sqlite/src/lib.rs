@@ -79,6 +79,8 @@ impl Dialect for SqliteDialect {
             Value::Float(f) if f.is_infinite() => Some(if *f > 0.0 { "9e999" } else { "-9e999" }.into()),
             Value::Date(d) => Some(quote_str(&format_date(*d))),
             Value::Timestamp(t) => Some(quote_str(&format_timestamp(*t))),
+            // a time of day is its text, like a date
+            Value::Time(t) => Some(quote_str(&ibis_core::convert::format_time(*t))),
             _ => None,
         })
     }
@@ -87,6 +89,11 @@ impl Dialect for SqliteDialect {
         let x = c.sql(e)?;
         Ok(match to {
             DataType::Date => Some(format!("DATE({x})")),
+            // TIME drops what follows the seconds: the clock normalized,
+            // the fraction as written
+            DataType::Time => Some(format!(
+                "CASE WHEN INSTR({x}, '.') > 0 THEN TIME({x}) || SUBSTR({x}, INSTR({x}, '.')) ELSE TIME({x}) END"
+            )),
             DataType::Timestamp { .. } => match c.dtype(e)? {
                 DataType::Timestamp { .. } => Some(x),
                 // DATETIME drops what follows the seconds, and `subsec` keeps three
@@ -151,6 +158,8 @@ impl Dialect for SqliteDialect {
             // a function this crate registers on the connection (polyfill.rs)
             Func::StringToTimestamp => Some(format!("ibis_strptime({}, {})", a(0)?, a(1)?)),
             Func::StringToDate => Some(format!("DATE(ibis_strptime({}, {}))", a(0)?, a(1)?)),
+            Func::StringToTime => Some(format!("TIME(ibis_strptime({}, {}))", a(0)?, a(1)?)),
+            Func::TimeFromHms => Some(format!("TIME(PRINTF('%02d:%02d:%02d', {}, {}, {}))", a(0)?, a(1)?, a(2)?)),
             Func::IsoYear => extract("%G")?,
             Func::EpochSeconds => extract("%s")?,
             Func::Like | Func::ILike => {
@@ -468,6 +477,7 @@ fn parse_declared(decl: &str) -> DataType {
         "FLOAT" | "REAL" => DataType::Float32,
         "DOUBLE" => DataType::Float64,
         "DATE" => DataType::Date,
+        "TIME" => DataType::Time,
         "TIMESTAMP" | "DATETIME" => DataType::Timestamp { tz: None },
         "BLOB" => DataType::Binary,
         // DECIMAL(p, s): the name `type_name` gives a decimal
@@ -492,6 +502,7 @@ fn to_sql_value(v: Value) -> SqlValue {
         Value::Binary(b) => SqlValue::Blob(b),
         Value::Date(d) => SqlValue::Text(format_date(d)),
         Value::Timestamp(t) => SqlValue::Text(format_timestamp(t)),
+        Value::Time(t) => SqlValue::Text(ibis_core::convert::format_time(t)),
         // no nested types; `create_table` refuses them before a value gets here
         other @ (Value::Array(_) | Value::Struct(_) | Value::Map(_)) => SqlValue::Text(format!("{other:?}")),
     }

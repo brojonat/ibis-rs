@@ -69,6 +69,8 @@ pub(crate) fn literal(v: &Value, t: &DataType) -> Result<pl::Expr> {
         Value::Binary(b) => pl::lit(b.as_slice()),
         Value::Date(d) => pl::lit(*d).cast(pl::DataType::Date),
         Value::Timestamp(us) => pl::lit(*us).cast(pl::DataType::Datetime(pl::TimeUnit::Microseconds, None)),
+        // a time of day counts nanoseconds there
+        Value::Time(us) => pl::lit(*us * 1_000).cast(pl::DataType::Time),
         // one value of a one-row column
         Value::Array(_) | Value::Struct(_) | Value::Map(_) => {
             return Ok(pl::lit(crate::series("", t, std::slice::from_ref(v))?).first());
@@ -125,6 +127,11 @@ impl Tx<'_> {
             .find_map(|(i, s)| s.deref.get(&(rel.id, name.to_string())).map(|c| (i, c.clone())))
     }
 
+    /// An interval as the count of its unit that stands for it.
+    fn interval_count(&self, e: &Expr) -> Result<Expr> {
+        ibis_core::expr::interval_count(e, &|x| self.dtype(x))
+    }
+
     pub(crate) fn dtype(&self, e: &Expr) -> Result<DataType> {
         e.dtype(self.schema)
     }
@@ -174,9 +181,15 @@ impl Tx<'_> {
                     "isin_col outside a table operation (select, filter, ...)".into(),
                 ));
             }
-            // an interval is what a date is moved by (`shift`), not a value by itself
+            // an interval by itself is a number: the count of its unit
             Expr::Literal(_, DataType::Interval(_)) | Expr::Cast(_, DataType::Interval(_)) => {
-                return unsupported("an interval outside date arithmetic");
+                self.expr(&self.interval_count(e)?)?
+            }
+            // the time of day in text: `to_time` works out no format
+            Expr::Cast(inner, DataType::Time) if self.dtype(inner)? == DataType::String => {
+                let options =
+                    pl::StrptimeOptions { format: Some("%H:%M:%S%.f".into()), strict: false, ..Default::default() };
+                self.expr(inner)?.str().to_time(options)
             }
             Expr::Literal(v, t) => literal(v, t)?,
             Expr::Alias(inner, _) => self.expr(inner)?,
@@ -206,8 +219,14 @@ impl Tx<'_> {
                         return self.shift(l, r, *op == BinaryOp::Sub);
                     }
                     (DataType::Interval(_), moment) if moment.is_temporal() => return self.shift(r, l, false),
+                    // intervals added up, and the time between two moments
                     (DataType::Interval(_), _) | (_, DataType::Interval(_)) => {
-                        return unsupported("an interval outside date arithmetic");
+                        return self.expr(&self.interval_count(e)?);
+                    }
+                    (DataType::Timestamp { .. }, DataType::Timestamp { .. }) | (DataType::Date, DataType::Date)
+                        if *op == BinaryOp::Sub =>
+                    {
+                        return self.expr(&self.interval_count(e)?);
                     }
                     _ => {}
                 }
@@ -219,6 +238,10 @@ impl Tx<'_> {
             }
             // a bucket is arithmetic on the microseconds since 1970
             Expr::Func(Func::Bucket, args) => self.expr(&ibis_core::expr::bucket_expr(args)?)?,
+            // two times of day are apart by the units since midnight
+            Expr::Func(Func::Delta, args) if self.dtype(&args[0])? == DataType::Time => {
+                self.expr(&ibis_core::expr::time_delta_expr(args)?)?
+            }
             Expr::Func(Func::Range, args) if self.dtype(&args[0])?.is_temporal() => {
                 self.expr(&ibis_core::expr::timestamp_range_expr(args)?)?
             }
@@ -585,6 +608,16 @@ impl Tx<'_> {
                 x.dt().truncate(pl::lit(every)).cast(t)
             }
             Strftime => x.dt().strftime(&str_arg(1, "format")?),
+            StringToTime => {
+                let format = Some(str_arg(1, "format")?.into());
+                x.str().to_time(pl::StrptimeOptions { format, strict: false, ..Default::default() })
+            }
+            // a time of day counts nanoseconds since midnight
+            TimeFromHms => {
+                let part = |e: &pl::Expr| e.clone().cast(pl::DataType::Int64);
+                let seconds = part(&a[0]) * pl::lit(3_600i64) + part(&a[1]) * pl::lit(60i64) + part(&a[2]);
+                (seconds * pl::lit(1_000_000_000i64)).cast(t)
+            }
             DateFromYmd => pl::datetime(pl::DatetimeArgs::new(a[0].clone(), a[1].clone(), a[2].clone())).cast(t),
             TimestampFromYmdhms => {
                 pl::datetime(pl::DatetimeArgs::new(a[0].clone(), a[1].clone(), a[2].clone()).with_hms(

@@ -65,8 +65,9 @@ pub(crate) fn to_pl(t: &DataType) -> pl::DataType {
     use pl::DataType as P;
     match t {
         DataType::Null => P::Null,
-        // dates are moved with `offset_by`; no column holds an interval
-        DataType::Interval(_) => P::Duration(pl::TimeUnit::Microseconds),
+        // an interval is the count of its unit; dates are moved with `offset_by`
+        DataType::Interval(_) => P::Int64,
+        DataType::Time => P::Time,
         DataType::Boolean => P::Boolean,
         DataType::Int8 => P::Int8,
         DataType::Int16 => P::Int16,
@@ -118,6 +119,7 @@ fn from_pl(t: &pl::DataType) -> Result<DataType> {
         P::String => DataType::String,
         P::Binary => DataType::Binary,
         P::Date => DataType::Date,
+        P::Time => DataType::Time,
         P::Datetime(_, tz) => DataType::Timestamp { tz: tz.as_ref().map(|z| z.to_string()) },
         P::List(item) => DataType::array(from_pl(item)?),
         P::Struct(fields) => DataType::Struct(
@@ -134,6 +136,8 @@ pub(crate) fn series(name: &str, dtype: &DataType, vals: &[Value]) -> Result<pl:
         Value::Bool(b) => Some(*b as i64),
         Value::Date(d) => Some(*d as i64),
         Value::Timestamp(t) => Some(*t),
+        // a time of day counts nanoseconds
+        Value::Time(t) => Some(*t * 1_000),
         _ => None,
     };
     let float = |v: &Value| match v {
@@ -256,6 +260,7 @@ pub(crate) fn value(av: pl::AnyValue, t: &DataType) -> Result<Value> {
         A::Binary(b) => Value::Binary(b.to_vec()),
         A::BinaryOwned(b) => Value::Binary(b),
         A::Date(d) => Value::Date(d),
+        A::Time(nanos) => Value::Time(nanos / 1_000),
         A::Datetime(t, unit, _) | A::DatetimeOwned(t, unit, _) => Value::Timestamp(match unit {
             pl::TimeUnit::Nanoseconds => t.div_euclid(1_000),
             pl::TimeUnit::Microseconds => t,

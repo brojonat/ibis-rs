@@ -642,8 +642,50 @@ impl Table {
 
     // -- operations ---------------------------------------------------------
 
+    /// References to the columns of a selection that are constants there,
+    /// as those constants, and two string constants joined by `+` as one:
+    /// in `t.mutate([lit("%d").name("day")])?.select([ts.strftime(lit("%Y%m") + col("day"))])`
+    /// the pattern is the literal an engine needs it to be. A column
+    /// selected as it is stays a column.
+    fn inline_constants(&self, exprs: Vec<(String, Expr)>) -> Result<Vec<(String, Expr)>> {
+        let RelOp::Project { exprs: defined, .. } = &self.rel.op else { return Ok(exprs) };
+        let constant = |e: &Expr| {
+            let mut e = e;
+            while let Expr::Alias(inner, _) = e {
+                e = inner;
+            }
+            matches!(e, Expr::Literal(..)).then(|| e.clone())
+        };
+        let constants: HashMap<&str, Expr> =
+            defined.iter().filter_map(|(name, e)| Some((name.as_str(), constant(e)?))).collect();
+        if constants.is_empty() {
+            return Ok(exprs);
+        }
+        fn inline(e: Expr, constants: &HashMap<&str, Expr>) -> Result<Expr> {
+            if let Expr::Column(name) = &e {
+                return Ok(constants.get(name.as_str()).cloned().unwrap_or(e));
+            }
+            Ok(match e.map_children(&mut |child| inline(child, constants))? {
+                Expr::Binary(BinaryOp::Add, l, r) => match (*l, *r) {
+                    (Expr::Literal(Value::String(a), t), Expr::Literal(Value::String(b), _)) => {
+                        Expr::Literal(Value::String(a + &b), t)
+                    }
+                    (l, r) => Expr::Binary(BinaryOp::Add, Box::new(l), Box::new(r)),
+                },
+                e => e,
+            })
+        }
+        exprs
+            .into_iter()
+            .map(|(name, e)| match e {
+                Expr::Column(_) => Ok((name, e)),
+                e => Ok((name, inline(e, &constants)?)),
+            })
+            .collect()
+    }
+
     fn project(&self, exprs: Vec<(String, Expr)>) -> Result<Table> {
-        let exprs = self.bind_named(exprs, Ctx::Value)?;
+        let exprs = self.inline_constants(self.bind_named(exprs, Ctx::Value)?)?;
         let fields =
             exprs.iter().map(|(n, e)| Ok(Field::new(n, e.dtype(self.schema())?))).collect::<Result<Vec<_>>>()?;
         check_unique(&fields)?;

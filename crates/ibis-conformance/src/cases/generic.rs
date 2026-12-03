@@ -453,6 +453,7 @@ pub fn register(v: &mut Vec<Case>) {
     for (id, dtype) in na {
         v.push(scalar(&p("test_literal_na", id), move || Ok(null(dtype.clone()))));
     }
+    v.push(scalar("test_literal_na[time]", || Ok(null(DataType::Time))).notimpl(&["clickhouse", "spark", "impala"]));
 
     more(v);
 }

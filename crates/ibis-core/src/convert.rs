@@ -5,16 +5,17 @@
 use std::sync::Arc;
 
 use arrow_array::builder::{
-    BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, Float32Builder, Float64Builder, Int8Builder,
-    Int16Builder, Int32Builder, Int64Builder, StringBuilder, TimestampMicrosecondBuilder, UInt8Builder, UInt16Builder,
-    UInt32Builder, UInt64Builder,
+    BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, DurationMicrosecondBuilder,
+    DurationMillisecondBuilder, DurationNanosecondBuilder, DurationSecondBuilder, Float32Builder, Float64Builder,
+    Int8Builder, Int16Builder, Int32Builder, Int64Builder, IntervalYearMonthBuilder, StringBuilder,
+    Time64MicrosecondBuilder, TimestampMicrosecondBuilder, UInt8Builder, UInt16Builder, UInt32Builder, UInt64Builder,
 };
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
 use arrow_array::{Array, ArrayRef, ListArray, MapArray, RecordBatch, RecordBatchOptions, StructArray};
 use arrow_buffer::{NullBuffer, OffsetBuffer};
 use arrow_schema::{DataType as ArrowType, Field as ArrowField, TimeUnit};
-use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use crate::datatypes::{DataType, Schema};
 use crate::error::{Error, Result};
@@ -39,12 +40,30 @@ pub fn parse_timestamp(s: &str) -> Option<i64> {
 }
 
 /// Parse `s` by a C `strptime` pattern to microseconds since epoch; a
-/// pattern with no time of day gives midnight. `None` if it does not match.
+/// pattern with no time of day gives midnight, and one with no date gives
+/// 1970-01-01. `None` if it does not match.
 pub fn strptime(s: &str, format: &str) -> Option<i64> {
     let moment = NaiveDateTime::parse_from_str(s, format)
         .ok()
-        .or_else(|| NaiveDate::parse_from_str(s, format).ok().and_then(|d| d.and_hms_opt(0, 0, 0)))?;
+        .or_else(|| NaiveDate::parse_from_str(s, format).ok().and_then(|d| d.and_hms_opt(0, 0, 0)))
+        .or_else(|| NaiveTime::parse_from_str(s, format).ok().map(|t| NaiveDate::default().and_time(t)))?;
     Some(moment.and_utc().timestamp_micros())
+}
+
+/// Parse `HH:MM[:SS[.ffffff]]` to microseconds since midnight. A date in
+/// front of the time (a timestamp's text) is skipped.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let s = s.rsplit_once([' ', 'T']).map_or(s, |(_, time)| time);
+    let t = ["%H:%M:%S%.f", "%H:%M"].iter().find_map(|fmt| NaiveTime::parse_from_str(s, fmt).ok())?;
+    Some(t.num_seconds_from_midnight() as i64 * 1_000_000 + (t.nanosecond() / 1_000) as i64)
+}
+
+/// `HH:MM:SS`, with the fraction of a second where there is one.
+pub fn format_time(micros: i64) -> String {
+    let (seconds, fraction) = (micros.div_euclid(1_000_000), micros.rem_euclid(1_000_000));
+    let clock = format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if fraction == 0 { clock } else { format!("{clock}.{fraction:06}") }
 }
 
 pub fn format_date(days: i32) -> String {
@@ -100,6 +119,16 @@ fn as_string(v: &Value) -> Option<String> {
         Value::Bool(b) => Some(b.to_string()),
         Value::Date(d) => Some(format_date(*d)),
         Value::Timestamp(t) => Some(format_timestamp(*t)),
+        Value::Time(t) => Some(format_time(*t)),
+        _ => None,
+    }
+}
+
+fn as_time(v: &Value) -> Option<i64> {
+    match v {
+        Value::Time(t) => Some(*t),
+        Value::Timestamp(t) => Some(t.rem_euclid(86_400_000_000)),
+        Value::String(s) => parse_time(s),
         _ => None,
     }
 }
@@ -142,8 +171,17 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
         }};
     }
     Ok(match dtype {
-        // what moves a date, not yet a value a column holds
-        DataType::Interval(_) => return Err(Error::Other(format!("no column of {dtype} values yet"))),
+        // a count of the unit, in the unit Arrow holds it in
+        DataType::Interval(unit) => {
+            let scaled = |v: &Value| as_i64(v).and_then(|n| n.checked_mul(unit.arrow_units()));
+            match dtype.to_arrow() {
+                ArrowType::Duration(TimeUnit::Second) => build!(DurationSecondBuilder, scaled),
+                ArrowType::Duration(TimeUnit::Millisecond) => build!(DurationMillisecondBuilder, scaled),
+                ArrowType::Duration(TimeUnit::Microsecond) => build!(DurationMicrosecondBuilder, scaled),
+                ArrowType::Duration(TimeUnit::Nanosecond) => build!(DurationNanosecondBuilder, scaled),
+                _ => build!(IntervalYearMonthBuilder, |v| scaled(v).and_then(|n| i32::try_from(n).ok())),
+            }
+        }
         DataType::Null => Arc::new(arrow_array::NullArray::new(vals.len())),
         DataType::Boolean => build!(BooleanBuilder, as_bool),
         DataType::Int8 => build!(Int8Builder, |v| as_i64(v).map(|i| i as i8)),
@@ -170,6 +208,7 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
             _ => None,
         }),
         DataType::Date => build!(Date32Builder, as_date),
+        DataType::Time => build!(Time64MicrosecondBuilder, as_time),
         DataType::Timestamp { tz } => {
             let a = build!(TimestampMicrosecondBuilder, as_ts);
             Arc::new(a.as_primitive::<TimestampMicrosecondType>().clone().with_timezone_opt(tz.clone()))
@@ -319,6 +358,24 @@ pub fn array_value(a: &dyn Array, i: usize) -> Result<Value> {
             TimeUnit::Microsecond => a.as_primitive::<TimestampMicrosecondType>().value(i),
             TimeUnit::Nanosecond => a.as_primitive::<TimestampNanosecondType>().value(i) / 1_000,
         }),
+        ArrowType::Time32(TimeUnit::Second) => {
+            Value::Time(a.as_primitive::<Time32SecondType>().value(i) as i64 * 1_000_000)
+        }
+        ArrowType::Time32(_) => Value::Time(a.as_primitive::<Time32MillisecondType>().value(i) as i64 * 1_000),
+        ArrowType::Time64(TimeUnit::Nanosecond) => {
+            Value::Time(a.as_primitive::<Time64NanosecondType>().value(i) / 1_000)
+        }
+        ArrowType::Time64(_) => Value::Time(a.as_primitive::<Time64MicrosecondType>().value(i)),
+        // a length of time is a count of the array's unit
+        ArrowType::Duration(unit) => Value::Int(match unit {
+            TimeUnit::Second => a.as_primitive::<DurationSecondType>().value(i),
+            TimeUnit::Millisecond => a.as_primitive::<DurationMillisecondType>().value(i),
+            TimeUnit::Microsecond => a.as_primitive::<DurationMicrosecondType>().value(i),
+            TimeUnit::Nanosecond => a.as_primitive::<DurationNanosecondType>().value(i),
+        }),
+        ArrowType::Interval(arrow_schema::IntervalUnit::YearMonth) => {
+            Value::Int(a.as_primitive::<IntervalYearMonthType>().value(i) as i64)
+        }
         ArrowType::List(_) => Value::Array(array_values(&a.as_list::<i32>().value(i))?),
         ArrowType::LargeList(_) => Value::Array(array_values(&a.as_list::<i64>().value(i))?),
         ArrowType::FixedSizeList(..) => Value::Array(array_values(&a.as_fixed_size_list().value(i))?),

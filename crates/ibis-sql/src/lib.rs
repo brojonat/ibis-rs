@@ -364,9 +364,42 @@ mod tests {
         // a date stays a date
         let date = one(col("d") - interval(1, Quarter)).unwrap();
         assert!(date.contains(r#"CAST(t0."d" - INTERVAL '3' MONTH AS DATE)"#), "{date}");
-        // an interval by itself is not a value a query returns
-        let err = one(interval(4, Day) * 2).unwrap_err().to_string();
-        assert!(err.contains("an interval outside date arithmetic"), "{err}");
+    }
+
+    #[test]
+    fn an_interval_by_itself_is_the_count_of_its_unit() {
+        use ibis_core::IntervalUnit::*;
+        let schema = Schema::of(&[("ts", DataType::Timestamp { tz: None }), ("d", DataType::Date)]);
+        let t = Table::named("e", schema);
+        let q = |e: Expr| t.select([e.name("x")]).unwrap();
+        let one = |e: Expr| compile(&GenericDialect, &q(e)).unwrap();
+        let doubled = one(interval(4, Day) * 2);
+        assert!(doubled.contains("(CAST(4 AS BIGINT) * 2)"), "{doubled}");
+        // two units add up in the finer one, which is the unit of the sum
+        let sum = interval(1, Day) + interval(2, Hour);
+        assert_eq!(q(sum.clone()).schema().fields[0].dtype, DataType::Interval(Hour));
+        assert!(one(sum).contains("((CAST(1 AS BIGINT) * 24) + CAST(2 AS BIGINT))"));
+        // between two dates it is days; between two timestamps, whole seconds
+        let days = q(col("d") - date("2020-01-01"));
+        assert_eq!(days.schema().fields[0].dtype, DataType::Interval(Day));
+        let days = compile(&GenericDialect, &days).unwrap();
+        assert!(days.contains(r#"DATE_DIFF('DAY', "#), "{days}");
+        let seconds = one(col("ts") - timestamp("2020-01-01 00:00:00"));
+        assert!(seconds.contains("FLOOR(") && seconds.contains("1000000"), "{seconds}");
+        // a year and a day have no length in common
+        let err = compile(&GenericDialect, &q(interval(1, Year) + interval(1, Day))).unwrap_err().to_string();
+        assert!(err.contains("no length in common"), "{err}");
+    }
+
+    #[test]
+    fn a_constant_column_is_read_as_the_constant() {
+        let named = t().mutate([lit("%d").name("day")]).unwrap();
+        let q = named.select([(lit("%Y%m") + col("day")).name("pattern"), col("day")]).unwrap();
+        let s = sql(&q);
+        // in an expression the column is its literal, and two literals are one
+        assert!(s.contains(r#"'%Y%m%d' AS "pattern""#), "{s}");
+        // selected as it is, it stays a column
+        assert!(s.contains(r#"t1."day""#), "{s}");
     }
 
     #[test]

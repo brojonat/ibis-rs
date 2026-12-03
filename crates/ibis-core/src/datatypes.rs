@@ -48,6 +48,48 @@ impl IntervalUnit {
     pub fn is_date(self) -> bool {
         self <= IntervalUnit::Day
     }
+
+    /// The length of a week or a shorter unit in nanoseconds; a month has
+    /// none.
+    pub fn nanos(self) -> Option<i64> {
+        Some(match self {
+            IntervalUnit::Week => 604_800_000_000_000,
+            IntervalUnit::Day => 86_400_000_000_000,
+            IntervalUnit::Hour => 3_600_000_000_000,
+            IntervalUnit::Minute => 60_000_000_000,
+            IntervalUnit::Second => 1_000_000_000,
+            IntervalUnit::Millisecond => 1_000_000,
+            IntervalUnit::Microsecond => 1_000,
+            IntervalUnit::Nanosecond => 1,
+            _ => return None,
+        })
+    }
+
+    /// The months in a year, a quarter and a month; the shorter units are
+    /// not counted in months.
+    pub fn months(self) -> Option<i64> {
+        match self {
+            IntervalUnit::Year => Some(12),
+            IntervalUnit::Quarter => Some(3),
+            IntervalUnit::Month => Some(1),
+            _ => None,
+        }
+    }
+
+    /// How many of the unit Arrow holds an interval of this unit in (see
+    /// `DataType::to_arrow`) one of it is: a day is 86,400 seconds, a
+    /// year 12 months, and a millisecond one millisecond.
+    pub fn arrow_units(self) -> i64 {
+        match self {
+            IntervalUnit::Year => 12,
+            IntervalUnit::Quarter => 3,
+            IntervalUnit::Week => 604_800,
+            IntervalUnit::Day => 86_400,
+            IntervalUnit::Hour => 3_600,
+            IntervalUnit::Minute => 60,
+            _ => 1,
+        }
+    }
 }
 
 impl FromStr for IntervalUnit {
@@ -95,12 +137,16 @@ pub enum DataType {
     /// number, a boolean or `null`. In a result it is the document's text.
     Json,
     Date,
+    /// A time of day (Ibis `time`): microseconds since midnight.
+    Time,
     /// Timestamp without (or with) a time zone. Values are microseconds.
     Timestamp {
         tz: Option<String>,
     },
     /// A count of units of time (Ibis `interval('D')`): what a timestamp
-    /// or a date is moved by, and the difference of two of them.
+    /// or a date is moved by, and the difference of two of them. As a
+    /// value it is that count, which a result holds as an Arrow duration
+    /// (see `to_arrow`).
     Interval(IntervalUnit),
     /// A variable-length list of values of one type (Ibis `array<T>`).
     Array(Box<DataType>),
@@ -282,7 +328,19 @@ impl DataType {
             Binary => ArrowType::Binary,
             Date => ArrowType::Date32,
             Timestamp { tz } => ArrowType::Timestamp(TimeUnit::Microsecond, tz.as_deref().map(Into::into)),
-            Interval(_) => ArrowType::Interval(arrow_schema::IntervalUnit::MonthDayNano),
+            Time => ArrowType::Time64(TimeUnit::Microsecond),
+            // A length of time: a duration in the unit where Arrow has it,
+            // in seconds for minutes to weeks. Months have no length, and
+            // are counted.
+            Interval(unit) => match unit {
+                IntervalUnit::Year | IntervalUnit::Quarter | IntervalUnit::Month => {
+                    ArrowType::Interval(arrow_schema::IntervalUnit::YearMonth)
+                }
+                IntervalUnit::Millisecond => ArrowType::Duration(TimeUnit::Millisecond),
+                IntervalUnit::Microsecond => ArrowType::Duration(TimeUnit::Microsecond),
+                IntervalUnit::Nanosecond => ArrowType::Duration(TimeUnit::Nanosecond),
+                _ => ArrowType::Duration(TimeUnit::Second),
+            },
             Array(item) => ArrowType::List(Arc::new(ArrowField::new("item", item.to_arrow(), true))),
             Struct(fields) => {
                 ArrowType::Struct(fields.iter().map(|(n, t)| ArrowField::new(n, t.to_arrow(), true)).collect())
@@ -323,6 +381,13 @@ impl DataType {
             ArrowType::Utf8 | ArrowType::LargeUtf8 | ArrowType::Utf8View => String,
             ArrowType::Binary | ArrowType::LargeBinary | ArrowType::BinaryView => Binary,
             ArrowType::Date32 | ArrowType::Date64 => Date,
+            ArrowType::Time32(_) | ArrowType::Time64(_) => Time,
+            ArrowType::Duration(unit) => Interval(match unit {
+                TimeUnit::Second => IntervalUnit::Second,
+                TimeUnit::Millisecond => IntervalUnit::Millisecond,
+                TimeUnit::Microsecond => IntervalUnit::Microsecond,
+                TimeUnit::Nanosecond => IntervalUnit::Nanosecond,
+            }),
             ArrowType::Timestamp(_, tz) => Timestamp { tz: tz.as_ref().map(|s| s.to_string()) },
             ArrowType::List(f) | ArrowType::LargeList(f) | ArrowType::FixedSizeList(f, _) => {
                 DataType::array(DataType::from_arrow(f.data_type())?)
@@ -372,6 +437,7 @@ impl fmt::Display for DataType {
             Inet => "inet",
             Json => "json",
             Date => "date",
+            Time => "time",
             Timestamp { tz: None } => "timestamp",
             Timestamp { tz: Some(tz) } => return write!(f, "timestamp('{tz}')"),
             Interval(unit) => return write!(f, "interval('{}')", unit.short()),
@@ -462,6 +528,7 @@ impl TypeParser<'_> {
             "inet" => Inet,
             "json" => Json,
             "date" => Date,
+            "time" => Time,
             "decimal" => {
                 self.expect("(")?;
                 let precision = self.number()?;

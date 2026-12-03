@@ -15,6 +15,8 @@ pub enum Value {
     Date(i32),
     /// Microseconds since the Unix epoch.
     Timestamp(i64),
+    /// Microseconds since midnight.
+    Time(i64),
     Array(Vec<Value>),
     /// Fields in order, by name.
     Struct(Vec<(String, Value)>),
@@ -35,6 +37,7 @@ impl Value {
             Value::Binary(_) => DataType::Binary,
             Value::Date(_) => DataType::Date,
             Value::Timestamp(_) => DataType::Timestamp { tz: None },
+            Value::Time(_) => DataType::Time,
             // Ibis: the type every element fits in; no elements, no type
             Value::Array(items) => DataType::array(common(items.iter())),
             Value::Struct(fields) => DataType::Struct(fields.iter().map(|(n, v)| (n.clone(), v.dtype())).collect()),

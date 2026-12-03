@@ -65,6 +65,8 @@ pub fn register(v: &mut Vec<Case>) {
         ("s-s", "s"),
         ("ms-ms", "ms"),
         ("us-us", "us"),
+        // a timestamp counts microseconds: rounding to the nanosecond changes nothing
+        ("ns-ns", "ns"),
     ];
     for (id, unit) in truncate {
         v.push(column(&format!("test_timestamp_truncate[{id}]"), move |_| Ok(c("timestamp_col").truncate(unit))));
@@ -214,6 +216,31 @@ fn epochs_and_edges(v: &mut Vec<Case>) {
         }));
     }
 
+    // the pattern is put together from a column, which is a constant
+    v.push(table("test_strftime[column_format_str]", |t| {
+        let pattern = lit("%Y%m") + c("suffix");
+        t.mutate([lit("%d").name("suffix")])?.select([c("id"), c("timestamp_col").strftime(pattern).name("formatted")])
+    }));
+
+    // times of day
+    let no_time = ["clickhouse", "spark", "impala"];
+    v.push(
+        table("test_string_as_time", |t| {
+            let text = c("timestamp_col").truncate("s").time().cast(DataType::String);
+            t.mutate([text.name("time_string_col")])?
+                .select([c("id"), c("time_string_col").as_time("%H:%M:%S").name("time")])
+        })
+        .notimpl(&no_time),
+    );
+    for (id, text) in [("second", "2023-01-07 13:20:05"), ("subsecond", "2023-01-07 13:20:05.561021")] {
+        let case = scalar(&format!("test_extract_time_from_timestamp[{id}]"), move || Ok(timestamp(text).time()));
+        v.push(case.notimpl(&no_time));
+    }
+    v.push(
+        scalar("test_delta[time]", || Ok(time("23:59:59").delta(time("01:58:00"), IntervalUnit::Hour)))
+            .notimpl(&no_time),
+    );
+
     v.push(scalar("test_big_timestamp", || Ok(timestamp("2419-10-11 10:10:25"))));
     v.push(scalar("test_large_timestamp", || Ok(timestamp("4567-01-01 00:00:00"))));
     for (id, text) in [("ms", "2023-01-07 13:20:05.561"), ("us", "2023-01-07 13:20:05.561021")] {
@@ -244,8 +271,9 @@ fn epochs_and_edges(v: &mut Vec<Case>) {
 }
 
 /// Timestamps and dates moved by intervals. The differences of
-/// test_temporal_binop (two timestamps, two dates) are not here: their
-/// result is an interval, which no column holds yet.
+/// test_temporal_binop (two timestamps, two dates) are procedures
+/// (`moments.rs`): Python Ibis on DuckDB has no golden to give for an
+/// interval.
 fn intervals(v: &mut Vec<Case>) {
     use IntervalUnit::*;
 

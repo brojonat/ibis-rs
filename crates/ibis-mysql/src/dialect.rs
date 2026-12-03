@@ -42,6 +42,8 @@ impl Dialect for MySqlDialect {
             // DATETIME is the zone-less type; TIMESTAMP is stored in UTC
             DataType::Timestamp { tz: None } => "DATETIME(6)".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP(6)".into(),
+            // without a precision a TIME drops the fraction of a second
+            DataType::Time => "TIME(6)".into(),
             t => ibis_sql::default_type_name("mysql", t)?,
         })
     }
@@ -60,7 +62,10 @@ impl Dialect for MySqlDialect {
             DataType::Binary => "BINARY".into(),
             DataType::Date => "DATE".into(),
             DataType::Timestamp { .. } => "DATETIME(6)".into(),
-            DataType::Array(_) | DataType::Struct(_) | DataType::Map(..) | DataType::Interval(_) => {
+            DataType::Time => "TIME(6)".into(),
+            // an interval is the count of its unit
+            DataType::Interval(_) => "SIGNED".into(),
+            DataType::Array(_) | DataType::Struct(_) | DataType::Map(..) => {
                 return unsupported(format!("the type {t}"));
             }
         })
@@ -105,6 +110,14 @@ impl Dialect for MySqlDialect {
             // in UTC, whatever zone the session is in
             Func::Now => Some("UTC_TIMESTAMP(6)".into()),
             Func::Today => Some("UTC_DATE()".into()),
+            Func::StringToTime => {
+                let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
+                    return unsupported("a string parsed by a non-literal format");
+                };
+                let fmt = quote_str(&strftime_to_date_format("mysql", fmt)?);
+                Some(format!("CAST(STR_TO_DATE({}, {fmt}) AS TIME(6))", a(0)?))
+            }
+            Func::TimeFromHms => Some(format!("MAKETIME({}, {}, {})", a(0)?, a(1)?, a(2)?)),
             Func::StringToTimestamp | Func::StringToDate => {
                 let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
                     return unsupported("a string parsed by a non-literal format");

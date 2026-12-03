@@ -139,6 +139,7 @@ fn parse_type(name: &str) -> DataType {
         "real" => DataType::Float32,
         "double" => DataType::Float64,
         "date" => DataType::Date,
+        "time" => DataType::Time,
         "varbinary" => DataType::Binary,
         "uuid" => DataType::Uuid,
         "json" => DataType::Json,
@@ -222,6 +223,7 @@ fn insert_text(v: &Value, dtype: &DataType) -> Option<String> {
         Value::Binary(b) => b.iter().map(|byte| format!("{byte:02x}")).collect(),
         Value::Date(d) => format_date(*d),
         Value::Timestamp(t) => format_timestamp(*t),
+        Value::Time(t) => ibis_core::convert::format_time(*t),
         Value::Array(_) | Value::Struct(_) | Value::Map(_) => value_to_json(v).to_string(),
     })
 }

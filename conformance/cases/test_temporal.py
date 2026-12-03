@@ -7,15 +7,17 @@
 Ported so far: field extraction, truncation, literals and constructors,
 strftime with a literal format, timestamps and dates moved by intervals, ISO
 years, numbers as timestamps, deltas of dates and timestamps, buckets,
-strings read by a format, timestamps given a time zone. Not yet: the `time`
-type, and the two differences of test_temporal_binop (their result is an
-interval). test_now and test_today (and their _from_projection twins) have
-no one right answer and are procedures too. No golden, because Python
-Ibis on DuckDB can't produce one: test_timestamp_extract_epoch_seconds (its
-result doesn't fit the int32 Ibis declares) and test_integer_to_timestamp
-(DuckDB has two of its four units); those are procedures on the Rust side
-(`crates/ibis-conformance/src/moments.rs`). Truncation to "ns" and
-test_timestamp_precision_output[ns] need a timestamp finer than a microsecond.
+strings read by a format, timestamps given a time zone, times of day.
+test_now and test_today (and their _from_projection twins) have no one right
+answer and are procedures. No golden, because Python Ibis on DuckDB can't
+produce one: test_timestamp_extract_epoch_seconds (its result doesn't fit
+the int32 Ibis declares), test_integer_to_timestamp (DuckDB has two of its
+four units), and what gives an interval (test_interval_literal and the two
+differences of test_temporal_binop); those are procedures on the Rust side
+(`crates/ibis-conformance/src/moments.rs`), and so is test_time_literal,
+which also asks the engine for the name of the type. Not yet:
+test_timestamp_precision_output[ns], which needs a timestamp finer than a
+microsecond.
 
 Tests with several assertions become `name#1`, `name#2`.
 """
@@ -69,6 +71,9 @@ TRUNCATE = {
 }  # fmt: skip
 for pid, unit in TRUNCATE.items():
     r.add(f"test_timestamp_truncate[{pid}]", column(lambda t, unit=unit: t.timestamp_col.truncate(unit)))
+# DuckDB does not round to the nanosecond. Ibis's test expects pandas's
+# `floor("ns")`, which for these timestamps is the column as it is.
+r.add("test_timestamp_truncate[ns-ns]", column(lambda t: t.timestamp_col))
 for unit in ["Y", "Q", "M", "D", "W"]:
     r.add(f"test_date_truncate[{unit}]", column(lambda t, unit=unit: t.timestamp_col.date().truncate(unit)))
 
@@ -213,6 +218,31 @@ for dtype in ["timestamp", "timestamp(1)", "timestamp(3)", "timestamp(6)"]:
         f"test_subsecond_cast_to_timestamp[{dtype}]",
         scalar(lambda dtype=dtype: ibis.literal("1699109238.5").cast(float).cast(dtype)),
     )
+
+
+
+def _strftime_by_column(t):
+    t = t.mutate(suffix=ibis.literal("%d"))
+    return t.select("id", formatted=t.timestamp_col.strftime("%Y%m" + t.suffix))
+
+
+r.add("test_strftime[column_format_str]", table(_strftime_by_column))
+
+
+def _string_as_time(t):
+    t = t.mutate(time_string_col=t.timestamp_col.truncate("s").time().cast(str))
+    return t.select("id", time=t.time_string_col.as_time("%H:%M:%S"))
+
+
+r.add("test_string_as_time", table(_string_as_time))
+r.params(
+    "test_extract_time_from_timestamp",
+    {
+        "second": scalar(lambda: ibis.timestamp(datetime.datetime(2023, 1, 7, 13, 20, 5, 0)).time()),
+        "subsecond": scalar(lambda: ibis.timestamp(datetime.datetime(2023, 1, 7, 13, 20, 5, 561021)).time()),
+    },
+)
+r.add("test_delta[time]", scalar(lambda: ibis.time("23:59:59").delta(ibis.time("01:58:00"), unit="hour")))
 
 r.add("test_big_timestamp", scalar(lambda: ibis.timestamp("2419-10-11 10:10:25")))
 r.add("test_large_timestamp", scalar(lambda: ibis.timestamp("4567-01-01 00:00:00")))

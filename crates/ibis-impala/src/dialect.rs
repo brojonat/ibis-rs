@@ -74,6 +74,7 @@ impl Dialect for ImpalaDialect {
         Ok(match t {
             DataType::Null => return unsupported("the null type"),
             DataType::Json => return unsupported("JSON"),
+            DataType::Time => return unsupported("a time of day"),
             DataType::Int32 => "INT".into(),
             DataType::UInt8 => "SMALLINT".into(),
             DataType::UInt16 => "INT".into(),
@@ -92,6 +93,7 @@ impl Dialect for ImpalaDialect {
             Value::String(s) => Some(quote_str(s)),
             // any way of writing the number is an exact DECIMAL, exponent or not
             Value::Float(f) if f.is_finite() => Some(format!("CAST({f:?} AS DOUBLE)")),
+            Value::Time(_) => return unsupported("a time of day"),
             // no TIMESTAMP '...' literal
             Value::Timestamp(us) => Some(format!("CAST('{}' AS TIMESTAMP)", format_timestamp(*us))),
             Value::Binary(b) => Some(format!(

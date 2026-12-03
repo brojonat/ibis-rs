@@ -103,6 +103,7 @@ pub fn value_to_json(v: &Value) -> Json {
         Value::Binary(b) => Json::String(b.iter().map(|byte| format!("{byte:02x}")).collect()),
         Value::Date(d) => Json::String(format_date(*d)),
         Value::Timestamp(t) => Json::String(format_timestamp(*t)),
+        Value::Time(t) => Json::String(ibis_core::convert::format_time(*t)),
         Value::Array(items) => Json::Array(items.iter().map(value_to_json).collect()),
         Value::Struct(fields) => {
             Json::Object(fields.iter().map(|(name, v)| (name.clone(), value_to_json(v))).collect::<Map<_, _>>())

@@ -50,6 +50,8 @@ impl Dialect for TrinoDialect {
             DataType::Binary => "VARBINARY".into(),
             DataType::Timestamp { tz: None } => "TIMESTAMP(6)".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP(6) WITH TIME ZONE".into(),
+            // a TIME alone keeps milliseconds
+            DataType::Time => "TIME(6)".into(),
             t => ibis_sql::default_type_name("trino", t)?,
         })
     }
@@ -66,6 +68,11 @@ impl Dialect for TrinoDialect {
     fn cast(&self, c: &ExprCompiler, e: &Expr, to: &DataType) -> Result<Option<String>> {
         Ok(match (c.dtype(e)?, to) {
             (DataType::String, DataType::Json) => Some(format!("JSON_PARSE({})", c.sql(e)?)),
+            // the digits of a fraction, and no more: `03:34:09`, not `03:34:09.000000`
+            (DataType::Time, DataType::String) => Some(format!(
+                "REGEXP_REPLACE(REGEXP_REPLACE(CAST({} AS VARCHAR), '(\\.\\d*?)0+$', '$1'), '\\.$', '')",
+                c.sql(e)?
+            )),
             _ => None,
         })
     }
@@ -219,6 +226,13 @@ impl Dialect for TrinoDialect {
                     _ => format!("CAST(DATE_PARSE({x}, {fmt}) AS TIMESTAMP(6))"),
                 })
             }
+            Func::StringToTime => {
+                let Some(fmt) = ExprCompiler::lit_str(&args[1]) else {
+                    return unsupported("a string parsed by a non-literal format");
+                };
+                let fmt = quote_str(&strftime_to_date_format("trino", fmt)?);
+                Some(format!("CAST(DATE_PARSE({}, {fmt}) AS TIME(6))", a(0)?))
+            }
             Func::IsoYear => Some(int(format!("YEAR_OF_WEEK({})", a(0)?))),
             // TO_UNIXTIME reads a timestamp in the session's zone
             Func::EpochSeconds => Some(int(format!("DATE_DIFF('second', TIMESTAMP '1970-01-01 00:00:00', {})", a(0)?))),
@@ -315,7 +329,14 @@ impl Dialect for TrinoDialect {
             Func::DayOfWeekName => Some(format!("DATE_FORMAT({}, '%W')", a(0)?)),
             Func::Millisecond => Some(int(format!("MILLISECOND({})", a(0)?))),
             // no microsecond field anywhere: read it off the text
+            // the digits after the point: of `HH:MM:SS.ffffff`, or after a date
+            Func::Microsecond if c.dtype(&args[0])? == DataType::Time => {
+                Some(int(format!("SUBSTR(CAST(CAST({} AS TIME(6)) AS VARCHAR), 10, 6)", a(0)?)))
+            }
             Func::Microsecond => Some(int(format!("SUBSTR(CAST(CAST({} AS TIMESTAMP(6)) AS VARCHAR), 21, 6)", a(0)?))),
+            Func::TimeFromHms => {
+                Some(format!("CAST(FORMAT('%02d:%02d:%02d', {}, {}, {}) AS TIME)", a(0)?, a(1)?, a(2)?))
+            }
             Func::Truncate => {
                 let unit = match ExprCompiler::lit_str(&args[1]) {
                     Some("Y") => "year",

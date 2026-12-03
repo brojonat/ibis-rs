@@ -374,6 +374,7 @@ impl Cell {
             // goldens from pandas may carry dates as timestamps
             Value::Date(d) => Cell::Ts(d as i64 * 86_400_000_000),
             Value::Timestamp(t) => Cell::Ts(t),
+            Value::Time(t) => Cell::Str(format!("time {}", ibis_core::convert::format_time(t))),
             Value::Array(items) => Cell::List(items.into_iter().map(Cell::from_value).collect()),
             Value::Struct(fields) => Cell::List(fields.into_iter().map(|(_, v)| Cell::from_value(v)).collect()),
             Value::Map(entries) => {

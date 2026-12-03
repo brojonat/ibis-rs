@@ -144,6 +144,7 @@ fn tsv_field(v: &Value, out: &mut String) {
         Value::Binary(b) => escape(&String::from_utf8_lossy(b), out),
         Value::Date(d) => out.push_str(&format_date(*d)),
         Value::Timestamp(t) => out.push_str(&format_timestamp(*t)),
+        Value::Time(t) => out.push_str(&ibis_core::convert::format_time(*t)),
         // a table with such a column is inserted as JSON instead
         Value::Array(_) | Value::Struct(_) | Value::Map(_) => out.push_str("\\N"),
     }

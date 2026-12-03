@@ -75,6 +75,8 @@ impl Dialect for SparkDialect {
             DataType::Binary => "BINARY".into(),
             DataType::Timestamp { tz: None } => "TIMESTAMP_NTZ".into(),
             DataType::Timestamp { tz: Some(_) } => "TIMESTAMP".into(),
+            // the Thrift server answers UNSUPPORTED_TIME_TYPE
+            DataType::Time => return unsupported("a time of day"),
             t => ibis_sql::default_type_name("spark", t)?,
         })
     }
@@ -82,6 +84,7 @@ impl Dialect for SparkDialect {
     fn literal(&self, v: &Value, t: &DataType) -> Result<Option<String>> {
         Ok(match v {
             Value::String(s) => Some(quote_str(s)),
+            Value::Time(_) => return unsupported("a time of day"),
             // with an exponent it is a DOUBLE; `1.5` would be an exact DECIMAL
             Value::Float(f) if f.is_finite() => Some(format!("{f:E}")),
             Value::Binary(b) => Some(format!("X'{}'", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>())),

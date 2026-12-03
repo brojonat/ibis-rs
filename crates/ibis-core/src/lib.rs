@@ -38,8 +38,8 @@ pub mod prelude {
     pub use crate::datatypes::{DataType, IntervalUnit, Schema};
     pub use crate::expr::{
         Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, desc, e, greatest, interval,
-        least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, timestamp,
-        timestamp_from_ymdhms, today, uuid,
+        least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, time,
+        time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
     };
     pub use crate::table::{AsOf, How, JoinKind, Keep, Table, memtable};
     pub use crate::value::Value;
@@ -173,6 +173,51 @@ mod tests {
     }
 
     #[test]
+    fn times_of_day_and_lengths_of_time_are_arrow_columns() {
+        use arrow_schema::{DataType as Arrow, TimeUnit};
+
+        use crate::convert::{batch_to_rows, format_time, parse_time, rows_to_batch};
+        // a time of day is microseconds since midnight
+        assert_eq!(parse_time("16:20:00"), Some(58_800_000_000));
+        assert_eq!(parse_time("2023-01-07 13:20:05.561021"), parse_time("13:20:05.561021"));
+        assert_eq!(parse_time("1:58").map(format_time).as_deref(), Some("01:58:00"));
+        assert_eq!(format_time(48_005_561_021), "13:20:05.561021");
+        assert_eq!(parse_time("25:00:00"), None);
+        assert_eq!("time".parse::<DataType>().unwrap(), DataType::Time);
+
+        // An interval is a count of its unit. Arrow holds a length of time
+        // in seconds or finer, so a day is 86,400 of those; months are
+        // counted.
+        let schema = Schema::of(&[
+            ("at", DataType::Time),
+            ("days", DataType::Interval(IntervalUnit::Day)),
+            ("millis", DataType::Interval(IntervalUnit::Millisecond)),
+            ("quarters", DataType::Interval(IntervalUnit::Quarter)),
+        ]);
+        let rows = vec![
+            vec![Value::String("13:20:05.5".into()), Value::Int(2), Value::Int(7), Value::Int(1)],
+            vec![Value::Null, Value::Null, Value::Null, Value::Null],
+        ];
+        let batch = rows_to_batch(&schema, &rows).unwrap();
+        let types: Vec<Arrow> = batch.schema().fields().iter().map(|f| f.data_type().clone()).collect();
+        assert_eq!(
+            types,
+            [
+                Arrow::Time64(TimeUnit::Microsecond),
+                Arrow::Duration(TimeUnit::Second),
+                Arrow::Duration(TimeUnit::Millisecond),
+                Arrow::Interval(arrow_schema::IntervalUnit::YearMonth),
+            ]
+        );
+        let back = batch_to_rows(&batch).unwrap();
+        assert_eq!(back[0], [Value::Time(48_005_500_000), Value::Int(172_800), Value::Int(7), Value::Int(3)]);
+        assert_eq!(back[1], rows[1]);
+        // a duration read from Arrow is an interval of its unit
+        assert_eq!(DataType::from_arrow(&types[2]).unwrap(), DataType::Interval(IntervalUnit::Millisecond));
+        assert_eq!(DataType::from_arrow(&Arrow::Time32(TimeUnit::Second)).unwrap(), DataType::Time);
+    }
+
+    #[test]
     fn not_null_is_a_fact_about_a_stored_column_only() {
         let mut schema = Schema::of(&[("a", DataType::Int64), ("b", DataType::Int64)]);
         schema.fields[0].nullable = false;
@@ -259,6 +304,16 @@ mod tests {
         assert_eq!((steps[0].literal(), steps[0].unit, steps[0].back), (Some(14), Day, false));
         assert_eq!((steps[1].literal(), steps[1].unit, steps[1].back), (None, Month, true));
         assert!(col("int_col").shifts().is_err());
+
+        // a time of day: from text, from a timestamp, from its fields
+        assert_eq!(dtype(ts().time()).unwrap(), "time");
+        assert_eq!(dtype(col("string_col").as_time("%H:%M:%S")).unwrap(), "time");
+        assert_eq!(dtype(time_from_hms(col("int_col"), 20, 0)).unwrap(), "time");
+        assert_eq!(dtype(time("23:59:59").delta(ts().time(), Hour)).unwrap(), "int64");
+        assert_eq!(dtype(ts().time().hour()).unwrap(), "int32");
+        // ... which has no date in it
+        assert!(dtype(ts().time().year()).is_err());
+        assert!(dtype(ts().time().delta(ts(), Hour)).is_err());
     }
 
     #[test]

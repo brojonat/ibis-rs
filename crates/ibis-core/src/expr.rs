@@ -233,6 +233,9 @@ pub enum Func {
     /// match.
     StringToTimestamp,
     StringToDate,
+    /// `string_to_time(x, format)`: the time of day in text read by a
+    /// literal C `strptime` pattern.
+    StringToTime,
     /// `bucket(x, width[, offset])`: the start of the bucket of fixed
     /// `width` (an interval of weeks or shorter) that the timestamp falls
     /// in. Buckets are counted from 1970-01-01 00:00:00, plus `offset`.
@@ -246,12 +249,15 @@ pub enum Func {
     /// `truncate(x, unit)`: round down to the start of the unit. Units are
     /// Ibis's: Y Q M W (Monday) D h m s ms us.
     Truncate,
-    /// `strftime(x, format)` with a literal C-style format.
+    /// `strftime(x, format)` with a literal C-style format (SQLite takes
+    /// any string).
     Strftime,
     /// `date_from_ymd(year, month, day)`
     DateFromYmd,
     /// `timestamp_from_ymdhms(year, month, day, hour, minute, second)`
     TimestampFromYmdhms,
+    /// `time_from_hms(hour, minute, second)`
+    TimeFromHms,
     /// Smallest / largest of the arguments, row by row.
     Least,
     Greatest,
@@ -582,6 +588,15 @@ pub fn timestamp(s: &str) -> Expr {
     }
 }
 
+/// A time of day from `HH:MM[:SS[.ffffff]]` (Ibis `ibis.time("...")`).
+/// An unparseable string becomes a NULL time.
+pub fn time(s: &str) -> Expr {
+    match crate::convert::parse_time(s) {
+        Some(us) => Expr::Literal(Value::Time(us), DataType::Time),
+        None => null(DataType::Time),
+    }
+}
+
 /// Smallest of the arguments, row by row (Ibis `ibis.least`).
 pub fn least(args: impl IntoIterator<Item = impl Into<Expr>>) -> Expr {
     func(Func::Least, args.into_iter().map(Into::into).collect())
@@ -630,6 +645,12 @@ pub fn date_from_ymd(year: impl Into<Expr>, month: impl Into<Expr>, day: impl In
 /// A timestamp from its fields (Ibis `ibis.timestamp(y, m, d, h, mi, s)`).
 pub fn timestamp_from_ymdhms(parts: [Expr; 6]) -> Expr {
     func(Func::TimestampFromYmdhms, parts.into())
+}
+
+/// A time of day from hour, minute and second expressions (Ibis
+/// `ibis.time(h, m, s)`).
+pub fn time_from_hms(hour: impl Into<Expr>, minute: impl Into<Expr>, second: impl Into<Expr>) -> Expr {
+    func(Func::TimeFromHms, vec![hour.into(), minute.into(), second.into()])
 }
 
 /// An array of the given expressions (Ibis `ibis.array([...])`). A Rust
@@ -1414,9 +1435,9 @@ impl Expr {
     pub fn epoch_days(self) -> Expr {
         self.delta(date("1970-01-01"), IntervalUnit::Day)
     }
-    /// How many times `unit` turns over from `other` to this date or
-    /// timestamp (Ibis `delta`): from 23:59 to 00:01 the next day is one
-    /// day, and two minutes.
+    /// How many times `unit` turns over from `other` to this date,
+    /// timestamp or time of day (Ibis `delta`): from 23:59 to 00:01 the
+    /// next day is one day, and two minutes.
     pub fn delta(self, other: impl Into<Expr>, unit: IntervalUnit) -> Expr {
         func(Func::Delta, vec![self, other.into(), lit(unit.short())])
     }
@@ -1449,18 +1470,31 @@ impl Expr {
     pub fn bucket_offset(self, width: Expr, offset: Expr) -> Expr {
         func(Func::Bucket, vec![self, width, offset])
     }
+    /// This string read as a time of day by a C `strptime` pattern (Ibis
+    /// `as_time`); NULL where it does not match.
+    pub fn as_time(self, format: &str) -> Expr {
+        func(Func::StringToTime, vec![self, lit(format)])
+    }
     /// The date part of a timestamp, or a string parsed as an ISO date.
     pub fn date(self) -> Expr {
         self.cast(DataType::Date)
     }
-    /// Round down to the start of `unit`: one of `TRUNCATE_UNITS`
-    /// (Y Q M W D h m s ms us; weeks start on Monday).
-    pub fn truncate(self, unit: &str) -> Expr {
-        func(Func::Truncate, vec![self, lit(unit)])
+    /// The time of day of a timestamp, or a string parsed as one (Ibis
+    /// `time`).
+    pub fn time(self) -> Expr {
+        self.cast(DataType::Time)
     }
-    /// Format with a C `strftime` pattern, e.g. `"%Y-%m-%d"`.
-    pub fn strftime(self, format: &str) -> Expr {
-        func(Func::Strftime, vec![self, lit(format)])
+    /// Round down to the start of `unit`: one of `TRUNCATE_UNITS`
+    /// (Y Q M W D h m s ms us; weeks start on Monday), or `ns`, which is
+    /// `us` here: a timestamp counts microseconds.
+    pub fn truncate(self, unit: &str) -> Expr {
+        func(Func::Truncate, vec![self, lit(if unit == "ns" { "us" } else { unit })])
+    }
+    /// Format with a C `strftime` pattern, e.g. `"%Y-%m-%d"`. The pattern
+    /// is a literal, which is rewritten in the engine's own pattern
+    /// language; SQLite alone takes any string expression.
+    pub fn strftime(self, format: impl Into<Expr>) -> Expr {
+        func(Func::Strftime, vec![self, format.into()])
     }
 
     // arrays
@@ -2548,6 +2582,80 @@ pub fn bucket_expr(args: &[Expr]) -> Result<Expr> {
     Ok(start.as_timestamp(IntervalUnit::Microsecond))
 }
 
+/// The microseconds since midnight of a time of day, from its fields.
+fn micros_of_day(x: &Expr) -> Expr {
+    let field = |e: Expr| e.cast(DataType::Int64);
+    let x = || x.clone();
+    (field(x().hour()) * 3_600i64 + field(x().minute()) * 60i64 + field(x().second())) * 1_000_000i64
+        + field(x().microsecond())
+}
+
+/// The arguments of a `delta` of two times of day as the expression it
+/// stands for: the difference of the whole units since midnight.
+pub fn time_delta_expr(args: &[Expr]) -> Result<Expr> {
+    let per = match unit_arg(&args[2])? {
+        IntervalUnit::Hour => 3_600_000_000i64,
+        IntervalUnit::Minute => 60_000_000,
+        IntervalUnit::Second => 1_000_000,
+        IntervalUnit::Millisecond => 1_000,
+        IntervalUnit::Microsecond | IntervalUnit::Nanosecond => 1,
+        other => return invalid(format!("two times of day are hours or shorter units apart, not {other:?}s")),
+    };
+    let units = |x: &Expr| match per {
+        1 => micros_of_day(x),
+        per => micros_of_day(x).floordiv(per),
+    };
+    Ok(units(&args[0]) - units(&args[1]))
+}
+
+/// An interval as the number it is carried as: a count of its unit (see
+/// `DataType::Interval`). `dtype` types a subexpression. An interval is a
+/// literal, an integer cast to one, the difference of two timestamps (whole
+/// seconds, rounded down) or of two dates (days), and what `+`, `-` and `*`
+/// by an integer make of those.
+pub fn interval_count(e: &Expr, dtype: &dyn Fn(&Expr) -> Result<DataType>) -> Result<Expr> {
+    let count = |e: &Expr| interval_count(e, dtype);
+    let unit = |e: &Expr| match dtype(e)? {
+        DataType::Interval(unit) => Ok(unit),
+        other => invalid(format!("{e} is {other}, not an interval")),
+    };
+    Ok(match e {
+        Expr::Literal(Value::Int(n), DataType::Interval(_)) => lit(*n).cast(DataType::Int64),
+        Expr::Literal(Value::Null, DataType::Interval(_)) => null(DataType::Int64),
+        Expr::Cast(n, DataType::Interval(_)) => n.as_ref().clone().cast(DataType::Int64),
+        Expr::Alias(e, _) => count(e)?,
+        Expr::Unary(UnaryOp::Negate, e) => -count(e)?,
+        Expr::Binary(BinaryOp::Sub, l, r) if matches!(dtype(l)?, DataType::Timestamp { .. }) => {
+            let micros = |x: &Expr| {
+                let seconds = x.clone().delta(timestamp("1970-01-01 00:00:00"), IntervalUnit::Second);
+                seconds * 1_000_000i64 + x.clone().microsecond().cast(DataType::Int64)
+            };
+            (micros(l) - micros(r)).floordiv(1_000_000i64)
+        }
+        Expr::Binary(BinaryOp::Sub, l, r) if dtype(l)? == DataType::Date => {
+            l.as_ref().clone().delta(r.as_ref().clone(), IntervalUnit::Day)
+        }
+        Expr::Binary(op @ (BinaryOp::Add | BinaryOp::Sub), l, r) => {
+            // both in the finer of the two units, which is the result's
+            let to = unit(e)?;
+            let scaled = |side: &Expr| -> Result<Expr> {
+                let from = unit(side)?;
+                match (from.nanos(), to.nanos(), from.months(), to.months()) {
+                    _ if from == to => count(side),
+                    (Some(a), Some(b), ..) | (.., Some(a), Some(b)) => Ok(count(side)? * (a / b)),
+                    _ => invalid(format!("{from:?}s and {to:?}s have no length in common")),
+                }
+            };
+            Expr::Binary(*op, Box::new(scaled(l)?), Box::new(scaled(r)?))
+        }
+        Expr::Binary(BinaryOp::Mul, l, r) => match dtype(l)? {
+            DataType::Interval(_) => count(l)? * r.as_ref().clone(),
+            _ => l.as_ref().clone() * count(r)?,
+        },
+        other => return invalid(format!("{other} is not an interval with a value")),
+    })
+}
+
 /// The arguments of a `delta` as its unit and its two ends, start first,
 /// each cut back to the start of the unit: the whole units between those
 /// are the times the unit turns over.
@@ -2631,14 +2739,17 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
         Coalesce => ts.iter().try_fold(T::Null, |acc, t| unify(&acc, t))?,
         NullIf => first,
         Delta => match (&first, ts.get(1)) {
-            (T::Date, Some(T::Date)) | (T::Timestamp { .. }, Some(T::Timestamp { .. })) => T::Int64,
-            (a, b) => return invalid(format!("delta needs two dates or two timestamps, got {a} and {b:?}")),
+            (T::Date, Some(T::Date)) | (T::Timestamp { .. }, Some(T::Timestamp { .. })) | (T::Time, Some(T::Time)) => {
+                T::Int64
+            }
+            (a, b) => return invalid(format!("delta needs two dates, two timestamps or two times, got {a} and {b:?}")),
         },
         Now => T::Timestamp { tz: Some("UTC".into()) },
         Today => T::Date,
-        StringToTimestamp | StringToDate => match (&first, ts.get(1)) {
+        StringToTimestamp | StringToDate | StringToTime => match (&first, ts.get(1)) {
             // as in Ibis: text names a moment, and a moment is in UTC
             (T::String | T::Null, Some(T::String)) if f == StringToTimestamp => T::Timestamp { tz: Some("UTC".into()) },
+            (T::String | T::Null, Some(T::String)) if f == StringToTime => T::Time,
             (T::String | T::Null, Some(T::String)) => T::Date,
             (a, b) => return invalid(format!("{f:?} reads a string by a format, got {a} and {b:?}")),
         },
@@ -2652,6 +2763,8 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
             T::Timestamp { tz: None }
         }
+        // a time of day has the fields of a clock
+        Hour | Minute | Second | Millisecond | Microsecond if first == T::Time => T::Int32,
         Year | Month | Day | Hour | Minute | Second | DayOfWeekIndex | DayOfYear | Quarter | Millisecond
         | Microsecond | WeekOfYear | IsoYear | EpochSeconds | DayOfWeekName | Truncate | Strftime => {
             if !first.is_temporal() && first != T::Null {
@@ -2793,6 +2906,12 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
                 MapValues => T::array(value),
                 _ => unify(&value, ts.get(2).unwrap_or(&T::Null))?,
             }
+        }
+        TimeFromHms => {
+            if let Some(t) = ts.iter().find(|t| !t.is_numeric() && **t != T::Null) {
+                return invalid(format!("a time is made of numbers, got {t}"));
+            }
+            T::Time
         }
         DateFromYmd | TimestampFromYmdhms => {
             if let Some(t) = ts.iter().find(|t| !t.is_numeric()) {

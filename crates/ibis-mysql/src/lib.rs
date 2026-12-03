@@ -63,6 +63,7 @@ fn parse_type(data_type: &str, column_type: &str, precision: Option<i64>, scale:
             _ => DataType::Float64,
         },
         "date" => DataType::Date,
+        "time" => DataType::Time,
         "datetime" => DataType::Timestamp { tz: None },
         "timestamp" => DataType::Timestamp { tz: Some("UTC".into()) },
         "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => DataType::Binary,
@@ -124,6 +125,7 @@ fn insert_literal(v: &Value, out: &mut String) -> Result<()> {
         }
         Value::Date(d) => out.push_str(&format!("'{}'", format_date(*d))),
         Value::Timestamp(t) => out.push_str(&format!("'{}'", format_timestamp(*t))),
+        Value::Time(t) => out.push_str(&format!("'{}'", ibis_core::convert::format_time(*t))),
         Value::Array(_) | Value::Struct(_) | Value::Map(_) => {
             return Err(Error::Unsupported { backend: "mysql".into(), op: "storing arrays, structs or maps".into() });
         }

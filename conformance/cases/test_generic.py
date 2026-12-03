@@ -397,6 +397,7 @@ for dtype in [
     "date",
 ]:  # fmt: skip
     r.add(f"test_literal_na[{dtype}]", scalar(lambda dtype=dtype: ibis.literal(None, type=dtype)))
+r.add("test_literal_na[time]", scalar(lambda: ibis.literal(None, type="time")))
 
 # --- more of test_generic.py --------------------------------------------------
 import decimal  # noqa: E402

@@ -664,9 +664,9 @@ impl ExprCompiler<'_> {
                 };
                 format!("({needle} IN ({}))", self.rc.rel(rel)?.render(d))
             }
-            // an interval is what a date is moved by (`shift`), not a value by itself
+            // an interval by itself is a number: the count of its unit
             Expr::Literal(_, DataType::Interval(_)) | Expr::Cast(_, DataType::Interval(_)) => {
-                return unsupported(d, "an interval outside date arithmetic");
+                self.sql(&self.interval_count(e)?)?
             }
             Expr::Literal(v, t) => self.literal(v, t)?,
             Expr::Alias(e, _) => self.sql(e)?,
@@ -718,8 +718,14 @@ impl ExprCompiler<'_> {
                         return self.shift(l, moment, r, *op == BinaryOp::Sub);
                     }
                     (DataType::Interval(_), moment) if moment.is_temporal() => return self.shift(r, moment, l, false),
+                    // intervals added up, and the time between two moments
                     (DataType::Interval(_), _) | (_, DataType::Interval(_)) => {
-                        return unsupported(d, "an interval outside date arithmetic");
+                        return self.sql(&self.interval_count(e)?);
+                    }
+                    (DataType::Timestamp { .. }, DataType::Timestamp { .. }) | (DataType::Date, DataType::Date)
+                        if *op == BinaryOp::Sub =>
+                    {
+                        return self.sql(&self.interval_count(e)?);
                     }
                     _ => {}
                 }
@@ -732,6 +738,10 @@ impl ExprCompiler<'_> {
             Expr::Func(Func::Bucket, args) => self.sql(&ibis_core::expr::bucket_expr(args)?)?,
             Expr::Func(Func::Range, args) if self.dtype(&args[0])?.is_temporal() => {
                 self.sql(&ibis_core::expr::timestamp_range_expr(args)?)?
+            }
+            // two times of day are apart by the units since midnight
+            Expr::Func(Func::Delta, args) if self.dtype(&args[0])? == DataType::Time => {
+                self.sql(&ibis_core::expr::time_delta_expr(args)?)?
             }
             Expr::Func(f, args) => {
                 // `s[1:3]`, `s.concat(..)`, `sep.join(arr)`: what they mean on these types
@@ -974,6 +984,11 @@ impl ExprCompiler<'_> {
         Ok(self.d.sort_key(&self.sql(&k.expr)?, k.ascending, k.nulls_first))
     }
 
+    /// An interval as the count of its unit that stands for it in SQL.
+    fn interval_count(&self, e: &Expr) -> Result<Expr> {
+        ibis_core::expr::interval_count(e, &|x| self.dtype(x))
+    }
+
     pub fn literal(&self, v: &Value, t: &DataType) -> Result<String> {
         // a decimal says its precision and scale; the digits alone would
         // be read as whatever the engine makes of them
@@ -1012,6 +1027,7 @@ impl ExprCompiler<'_> {
             Value::Binary(b) => format!("X'{}'", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>()),
             Value::Date(days) => format!("DATE '{}'", ibis_core::convert::format_date(*days)),
             Value::Timestamp(us) => format!("TIMESTAMP '{}'", ibis_core::convert::format_timestamp(*us)),
+            Value::Time(us) => format!("TIME '{}'", ibis_core::convert::format_time(*us)),
             Value::Array(_) | Value::Struct(_) | Value::Map(_) => match self.d.nested_literal(self, v, t)? {
                 Some(s) => s,
                 None => self.nested_literal(v, t)?,
@@ -1202,6 +1218,8 @@ impl ExprCompiler<'_> {
             Today => "CAST(MAKE_TIMESTAMP(EPOCH_US(NOW())) AS DATE)".into(),
             StringToTimestamp => format!("STRPTIME({x}, {})", a[1]),
             StringToDate => format!("CAST(STRPTIME({x}, {}) AS DATE)", a[1]),
+            StringToTime => format!("CAST(STRPTIME({x}, {}) AS TIME)", a[1]),
+            TimeFromHms => format!("MAKE_TIME({})", a.join(", ")),
             DayOfWeekName => format!("DAYNAME({x})"),
             Truncate => {
                 let unit = match Self::lit_str(&args[1]) {

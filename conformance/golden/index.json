@@ -4731,6 +4731,22 @@
    "postgres": "same"
   }
  },
+ "test_delta[time]": {
+  "file": "test_temporal/test_delta[time].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "int64"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: OperationNotDefinedError",
+   "postgres": "error: OperationNotDefinedError"
+  }
+ },
  "test_delta[timestamp]": {
   "file": "test_temporal/test_delta[timestamp].parquet",
   "kind": "scalar",
@@ -5652,6 +5668,38 @@
   "rows": 7300,
   "ibis": {
    "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_extract_time_from_timestamp[second]": {
+  "file": "test_temporal/test_extract_time_from_timestamp[second].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "time"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: ArrowNotImplementedError",
+   "postgres": "same"
+  }
+ },
+ "test_extract_time_from_timestamp[subsecond]": {
+  "file": "test_temporal/test_extract_time_from_timestamp[subsecond].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "time"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: ArrowNotImplementedError",
    "postgres": "same"
   }
  },
@@ -9948,6 +9996,22 @@
   "rows": 1,
   "ibis": {
    "sqlite": "same",
+   "postgres": "same"
+  }
+ },
+ "test_literal_na[time]": {
+  "file": "test_generic/test_literal_na[time].parquet",
+  "kind": "scalar",
+  "ordered": false,
+  "columns": [
+   "tmp"
+  ],
+  "dtypes": [
+   "time"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "error: ArrowNotImplementedError",
    "postgres": "same"
   }
  },
@@ -16919,6 +16983,24 @@
    "postgres": "same"
   }
  },
+ "test_strftime[column_format_str]": {
+  "file": "test_temporal/test_strftime[column_format_str].parquet",
+  "kind": "table",
+  "ordered": false,
+  "columns": [
+   "id",
+   "formatted"
+  ],
+  "dtypes": [
+   "int64",
+   "string"
+  ],
+  "rows": 7300,
+  "ibis": {
+   "sqlite": "same",
+   "postgres": "same"
+  }
+ },
  "test_strftime[literal_format_str]": {
   "file": "test_temporal/test_strftime[literal_format_str].parquet",
   "kind": "column",
@@ -17816,6 +17898,24 @@
   "rows": 7300,
   "ibis": {
    "sqlite": "error: OperationNotDefinedError",
+   "postgres": "same"
+  }
+ },
+ "test_string_as_time": {
+  "file": "test_temporal/test_string_as_time.parquet",
+  "kind": "table",
+  "ordered": false,
+  "columns": [
+   "id",
+   "time"
+  ],
+  "dtypes": [
+   "int64",
+   "time"
+  ],
+  "rows": 7300,
+  "ibis": {
+   "sqlite": "error: UnsupportedOperationError",
    "postgres": "same"
   }
  },
@@ -20560,6 +20660,24 @@
   "rows": 7300,
   "ibis": {
    "sqlite": "error: UnsupportedOperationError",
+   "postgres": "same"
+  }
+ },
+ "test_timestamp_truncate[ns-ns]": {
+  "file": "test_temporal/test_timestamp_truncate[ns-ns].parquet",
+  "kind": "column",
+  "ordered": false,
+  "columns": [
+   "id",
+   "tmp"
+  ],
+  "dtypes": [
+   "int64",
+   "timestamp(6)"
+  ],
+  "rows": 7300,
+  "ibis": {
+   "sqlite": "same",
    "postgres": "same"
   }
  },
