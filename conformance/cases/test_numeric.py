@@ -182,7 +182,8 @@ import ibis.expr.datatypes as dt  # noqa: E402
 
 from cases import tables  # noqa: E402
 
-# float16 is left out: DuckDB has no such type and neither has ibis-rs
+# float16 has no golden: PyArrow does not cast what DuckDB returns to a half
+# float. It is a procedure on the Rust side (`crates/ibis-conformance/src/random.rs`).
 register(
     "test_numeric_literal",
     {
@@ -190,7 +191,9 @@ register(
         for name in ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"]
     },
 )
-# decimal-big is past what DuckDB holds; infinity and NaN are not decimals there
+# decimal-big is past what DuckDB holds (a procedure on the Rust side:
+# `crates/ibis-conformance/src/random.rs`); infinity and NaN are not values of
+# an Arrow decimal, which is what ibis-rs returns (conformance/not_applicable.json)
 register(
     "test_decimal_literal",
     {

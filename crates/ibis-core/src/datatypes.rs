@@ -323,6 +323,8 @@ impl DataType {
             UInt64 => ArrowType::UInt64,
             Float32 => ArrowType::Float32,
             Float64 => ArrowType::Float64,
+            // 38 digits fit in 128 bits
+            Decimal { precision, scale } if *precision > 38 => ArrowType::Decimal256(*precision, *scale),
             Decimal { precision, scale } => ArrowType::Decimal128(*precision, *scale),
             String | Uuid | MacAddr | Inet | Json => ArrowType::Utf8,
             Binary => ArrowType::Binary,
@@ -377,7 +379,7 @@ impl DataType {
             ArrowType::UInt64 => UInt64,
             ArrowType::Float16 | ArrowType::Float32 => Float32,
             ArrowType::Float64 => Float64,
-            ArrowType::Decimal128(p, s) => Decimal { precision: *p, scale: *s },
+            ArrowType::Decimal128(p, s) | ArrowType::Decimal256(p, s) => Decimal { precision: *p, scale: *s },
             ArrowType::Utf8 | ArrowType::LargeUtf8 | ArrowType::Utf8View => String,
             ArrowType::Binary | ArrowType::LargeBinary | ArrowType::BinaryView => Binary,
             ArrowType::Date32 | ArrowType::Date64 => Date,
@@ -519,7 +521,8 @@ impl TypeParser<'_> {
             "uint16" => UInt16,
             "uint32" => UInt32,
             "uint64" => UInt64,
-            "float32" => Float32,
+            // no engine has a half-precision float: it is held in single
+            "float16" | "float32" => Float32,
             "float64" | "float" | "double" => Float64,
             "string" | "str" => String,
             "binary" | "bytes" => Binary,

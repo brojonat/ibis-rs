@@ -16,6 +16,15 @@ use ibis_sql::{Dialect, ExprCompiler, SqlClient, compile};
 pub struct DuckDbDialect;
 
 impl Dialect for DuckDbDialect {
+    fn has_rowid(&self) -> bool {
+        true
+    }
+
+    /// Any relation, by row or by block, with a seed or without.
+    fn table_sample(&self, sample: &ibis_sql::TableSample) -> Option<String> {
+        Some(sample.clause(" PERCENT"))
+    }
+
     fn name(&self) -> &str {
         "duckdb"
     }

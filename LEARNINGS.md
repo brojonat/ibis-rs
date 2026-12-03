@@ -1258,3 +1258,60 @@ Other things from the same batch:
   `join_asof` is the way there, which means recognising the as-of join
   before it is rewritten (a `RelOp` of its own, or a Polars-side pattern).
 
+
+## Interval values, times of day and constants in a pattern
+
+- An interval value could not be each engine's own interval: DuckDB's and
+  Postgres's hold months, days and microseconds apart, Trino's prints as
+  `0 00:00:01.000`, ClickHouse's is one type per unit, and MySQL, SQLite and
+  Impala have none. Carried as a count of its unit (an integer in SQL,
+  an Arrow duration in the result) it is the same thing on all nine, and
+  `Cast(count, Interval)` and the interval literal already were counts. The
+  cost: what an engine calls the type of one is an integer, so
+  `test_interval_literal` is an expected failure on the four engines whose
+  interval type Ibis's test names.
+- Python Ibis on DuckDB cannot hand an interval back at all (`to_pyarrow`
+  fails: no cast from `month_day_nano_interval` to a duration, nor from the
+  `int64` a date difference is to an interval), so the three interval tests
+  have no golden and are procedures.
+- The pandas column Ibis's test expects for a difference of timestamps is
+  rounded down, not toward zero: NumPy's cast of `timedelta64[ms]` to `[s]`
+  makes -1.5 s into -2 s. Hence `floordiv` on the microseconds.
+- Spark 4.3 has a TIME type, and its Thrift server answers
+  `UNSUPPORTED_TIME_TYPE` for a literal of it. Probe a type through the
+  server before building on what the SQL reference says.
+- Trino's `TIME` alone is `time(3)` and `CAST(time AS VARCHAR)` prints every
+  digit of the precision (`03:34:09.000000`), which no `%H:%M:%S` reads
+  back. The time type here is `TIME(6)`, a time cast to text drops trailing
+  zeros of the fraction, and `time_from_hms` gives `time(3)` because that is
+  the name Ibis's test asks the engine for.
+- MySQL's `TIME` drops the fraction without `(6)`. SQLite's `TIME()` drops
+  it always: the cast keeps what follows the point in the text. Polars's
+  `str.to_time` works out no format, unlike `to_datetime`.
+- `test_strftime[column_format_str]` builds the pattern from a column, and
+  DuckDB refuses (`The "format" argument ... must be a constant
+  expression`), yet Python Ibis passes on DuckDB and on Postgres: it merges
+  the two selections, so the column is the literal it was defined as. Only
+  SQLite takes a pattern that is not a constant. `Table::project` now reads
+  a column that is a literal in the selection underneath as that literal
+  (inside an expression; a column selected as it is stays a column), and
+  joins two string literals around a `+`.
+- `ibis.literal(1, type="float16").to_pyarrow()` fails on DuckDB (no cast
+  from `decimal128(2, 1)` to a half float), so that id is a procedure too.
+- A background build started before a round of edits compiles whatever is on
+  disk when it gets there: the first build of this session failed on a tree
+  that was half edited. Wait for it, or start it after.
+
+## Samples
+
+- `TABLESAMPLE` goes after the alias on DuckDB, Postgres and Trino
+  (`"t" AS t0 TABLESAMPLE SYSTEM (10)`) and before it on Spark. Postgres
+  samples stored tables only; DuckDB wants `PERCENT` after the number.
+  Only DuckDB and Postgres take `REPEATABLE (seed)`.
+- By row (`BERNOULLI`) an engine's own sampling reads every row, as the
+  filter by a random number does; only `SYSTEM` reads less. So `sample`
+  stays the filter, and `sample_with` asks the engine only for blocks or a
+  seed.
+- `TRY_CAST` of a `TIMESTAMP_NTZ` to an integer does not resolve on Spark
+  (Ibis's Spark timestamp is the kind with a zone, which casts), so
+  `test_try_cast[...-int-1672531200]` passes on ClickHouse alone here.

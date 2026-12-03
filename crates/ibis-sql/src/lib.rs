@@ -12,7 +12,7 @@ mod nested;
 pub use compiler::{ExprCompiler, compile, create_table_sql, interval_unit_name, quote_str, sql_query};
 pub use ddl::SqlClient;
 pub use dialect::{
-    Dialect, GenericDialect, Unnest, default_type_name, strftime_to_date_format, strftime_to_java_format,
+    Dialect, GenericDialect, TableSample, Unnest, default_type_name, strftime_to_date_format, strftime_to_java_format,
 };
 
 #[cfg(test)]

@@ -402,6 +402,7 @@ r.add("test_literal_na[time]", scalar(lambda: ibis.literal(None, type="time")))
 # --- more of test_generic.py --------------------------------------------------
 import decimal  # noqa: E402
 
+r.add("test_named_literal", tables(lambda c: ibis.literal(1, type="int64").name("one").as_table()))
 r.add("test_null_literal#1", scalar(lambda: ibis.null()))
 r.add("test_null_literal#2", scalar(lambda: ibis.null().cast(str).upper()))
 r.add("test_null_literal_typed#1", scalar(lambda: ibis.null(bool)))

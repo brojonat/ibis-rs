@@ -353,8 +353,8 @@ pub(crate) fn cases() -> Vec<ClientCase> {
             batches.iter().all(|batch| batch.schema().fields().len() == 1 && batch.schema().field(0).name() == "a");
         check(total(&batches) == 0 && named, || format!("want no rows of a, got {} rows", total(&batches)))
     }));
-    // A decimal comes back as an Arrow decimal. (`[decimal256]`, 76 digits,
-    // is not ported: ibis-rs has Arrow's 128-bit decimal only.)
+    // A decimal comes back as an Arrow decimal: of 128 bits up to 38
+    // digits, of 256 past that, where the engine holds that many.
     v.push(test("test_to_pyarrow_decimal[decimal128]", |b, target| {
         let dec = col("double_col").cast(DataType::Decimal { precision: 38, scale: 9 }).name("dec");
         let batches = b.execute(&target.fx.alltypes.limit(1, 0).select([dec])?)?;
@@ -362,6 +362,16 @@ pub(crate) fn cases() -> Vec<ClientCase> {
             format!("want one decimal(38, 9), got {} rows of {:?}", total(&batches), types(&batches))
         })
     }));
+    v.push(
+        test("test_to_pyarrow_decimal[decimal256]", |b, target| {
+            let dec = col("double_col").cast(DataType::Decimal { precision: 76, scale: 38 }).name("dec");
+            let batches = b.execute(&target.fx.alltypes.limit(1, 0).select([dec])?)?;
+            check(total(&batches) == 1 && types(&batches) == [Arrow::Decimal256(76, 38)], || {
+                format!("want one decimal(76, 38), got {} rows of {:?}", total(&batches), types(&batches))
+            })
+        })
+        .notimpl(&["duckdb", "mysql", "trino", "spark", "impala", "polars"]),
+    );
     v.push(test("test_arrow_timestamp_with_time_zone", |b, target| {
         let t = &target.fx.alltypes;
         let zoned = col("timestamp_col").cast(DataType::Timestamp { tz: Some("UTC".into()) });

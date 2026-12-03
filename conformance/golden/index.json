@@ -12973,6 +12973,22 @@
    "postgres": "same"
   }
  },
+ "test_named_literal": {
+  "file": "test_generic/test_named_literal.parquet",
+  "kind": "tables",
+  "ordered": false,
+  "columns": [
+   "one"
+  ],
+  "dtypes": [
+   "int64"
+  ],
+  "rows": 1,
+  "ibis": {
+   "sqlite": "same",
+   "postgres": "same"
+  }
+ },
  "test_no_conditional_percent_escape[case]": {
   "file": "test_string/test_no_conditional_percent_escape[case].parquet",
   "kind": "scalar",

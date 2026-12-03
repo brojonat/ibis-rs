@@ -462,6 +462,8 @@ pub fn register(v: &mut Vec<Case>) {
 fn more(v: &mut Vec<Case>) {
     use DataType as T;
     let no_nested = super::NO_NESTED;
+    // a table of a value that reads none
+    v.push(tables("test_named_literal", |_| Table::of([lit_as(1, T::Int64).name("one")])));
     v.push(scalar("test_null_literal#1", || Ok(null(T::Null))));
     v.push(scalar("test_null_literal#2", || Ok(null(T::Null).cast(T::String).upper())));
     v.push(scalar("test_null_literal_typed#1", || Ok(null(T::Boolean))));

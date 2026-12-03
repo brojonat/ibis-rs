@@ -23,6 +23,11 @@ pub(crate) fn double_literal(f: f64) -> String {
 }
 
 impl Dialect for TrinoDialect {
+    /// Any relation, by row or by block; no seed.
+    fn table_sample(&self, sample: &ibis_sql::TableSample) -> Option<String> {
+        sample.seed.is_none().then(|| sample.clause(""))
+    }
+
     fn name(&self) -> &str {
         "trino"
     }

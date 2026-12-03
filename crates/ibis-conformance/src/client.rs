@@ -601,6 +601,26 @@ pub fn all() -> Vec<ClientCase> {
         c.module = "test_join";
         v.push(c.notimpl(&["sqlite"]));
     }
+    // ibis/backends/tests/test_column.py: the number an engine gives each
+    // row of a stored table, under the name `rowid` or another. DuckDB and
+    // SQLite have one (as in Ibis).
+    let mut c = case("test_rowid", |b, target| {
+        for name in ["rowid", "myrowid"] {
+            let t = target.fx.diamonds.select([rowid().name(name)])?;
+            check(t.schema().to_string().contains(&format!("{name}: int64")), || {
+                format!("the schema is {}", t.schema())
+            })?;
+            let got = rows(b, &t)?;
+            let mut ids: Vec<i64> =
+                got.iter().filter_map(|row| if let Value::Int(i) = row[0] { Some(i) } else { None }).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            check(!got.is_empty() && ids.len() == got.len(), || format!("{} rows, {} row ids", got.len(), ids.len()))?;
+        }
+        Ok(())
+    });
+    c.module = "test_column";
+    v.push(c.notimpl(&["polars", "postgres", "mysql", "clickhouse", "trino", "spark", "impala"]));
     // ibis/backends/tests/test_expr_caching.py: a query's result kept as a
     // table (`Cached`, Ibis `table.cache()`). Where Python counts
     // references to one cache entry, a `Cached` is cloned, and the table

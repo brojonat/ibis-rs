@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,517 Ibis tests (1,215 expression cases, 302 procedures) + 22 TPC-H queries. DuckDB 1,504, Trino 1,476, Postgres 1,464, Spark 1,454, Polars 1,440, ClickHouse 1,397, SQLite 1,078, Impala 1,040, MySQL 1,018; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,538 Ibis tests (1,223 expression cases, 315 procedures) + 22 TPC-H queries. DuckDB 1,520, Trino 1,490, Postgres 1,481, Spark 1,463, Polars 1,453, ClickHouse 1,408, SQLite 1,097, Impala 1,050, MySQL 1,033; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,535 of 1,671 applicable test ids (92%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -32,9 +32,12 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
 - [x] Polars: arrays, structs and maps (all 311 cases), unnest, collect, views. Lists, structs, and maps as lists of `{key, value}` structs; `crates/ibis-polars/src/nested.rs` has the split between Polars expressions and the row-by-row fallback
 
 ## Next: parity
-- [ ] test_temporal tier 2 (11 ids left of 163 applicable)
+- [ ] test_temporal tier 2 (1 id left of 163 applicable: `test_timestamp_precision_output[ns]`, which needs a timestamp finer than a microsecond, so a scale in `DataType::Timestamp`)
   - [x] Intervals: `DataType::Interval`, `interval(n, unit)`, `as_interval`, a timestamp or a date moved by one (35 ids)
-  - [ ] Intervals as values: a result column of intervals (`Value`, Arrow, each backend's reader), `test_temporal_binop[timestamp-subtract-timestamp]` and `[date-subtract-date]`, `test_interval_literal`; comparisons and columns of intervals
+  - [x] Intervals as values: the count of the unit in SQL, an Arrow duration in a result (`test_temporal_binop[timestamp-subtract-timestamp]`, `[date-subtract-date]`, `test_interval_literal`: 3 ids)
+  - [ ] An interval column an engine stores as its own type (Postgres `interval`, DuckDB `INTERVAL`) is not read: `Backend::table` and results know intervals only as the counts ibis-rs writes. Comparisons of intervals and a `time` moved by one are not there either, and a difference of timestamps cannot yet be what a date is moved by (`ts + (a - b)`: `Expr::shifts` has no types to tell it from a difference of intervals)
+  - [x] A time of day: `DataType::Time`, `time`, `time_from_hms`, `Expr::time`, `as_time`, `delta` (`test_time_literal`, `test_string_as_time`, `test_extract_time_from_timestamp` (2), `test_delta[time]`); a pattern from a column (`test_strftime[column_format_str]`); `truncate("ns")`
+  - [ ] A time of day on Spark (4.x has `TIME`, and the Thrift server answers `UNSUPPORTED_TIME_TYPE`: look for the setting that turns it on) and on ClickHouse (`Time`/`Time64` are new and behind a setting)
   - [x] `iso_year`, `epoch_seconds`, `epoch_days`, `delta` of dates and timestamps, numbers as timestamps (`cast`, `as_timestamp(unit)`), date and timestamp literals far from now, a date compared with a built one (32 ids; the 4 SQL-text snapshot ids are not applicable)
   - [x] `bucket` (7 ids); strings to timestamps and dates by a C pattern (2 ids; the two ids that pass Java's pattern through are not applicable)
   - [ ] `bucket` of months and years (no fixed width: needs calendar arithmetic)
@@ -57,8 +60,8 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
   - [x] topk, value_counts, test_filter, test_grouped_case, test_group_by_expr, test_group_by_scalar, test_binds_are_cast, test_empty_sum, test_agg_sort, test_agg_name_in_output_column (13 ids)
   - [ ] Engines that have a reduction Ibis does not use there (Spark `mode`, `bit_and`, kurtosis; ClickHouse `kurtSamp`): today `Unsupported`, as in Ibis
   - [ ] MySQL `BIT_AND` of no rows is all ones, not NULL
-- [x] test_numeric: 154 of 159 applicable ids. Bitwise operators (`bitwise_and`/`or`/`xor`/`not`, `lshift`, `rshift`), `random()`, `histogram(nbins)`, typed and decimal literals, `log` with any base, decimal columns in memtables (48 ids)
-  - [ ] The five left have no DuckDB result to compare with: `test_numeric_literal[float16]` (no such type there or in ibis-rs), `test_decimal_literal[decimal-big]` (precision 76), `[decimal-infinity+]`, `[decimal-infinity-]`, `[decimal-NaN]` (not decimals on DuckDB; a decimal literal is an f64 in ibis-rs, so a `Value::Decimal` comes first)
+- [x] test_numeric: all 156 applicable ids. Bitwise operators (`bitwise_and`/`or`/`xor`/`not`, `lshift`, `rshift`), `random()`, `histogram(nbins)`, typed and decimal literals, `log` with any base, decimal columns in memtables, a half-precision literal (held in single), a decimal of 76 digits (Arrow `Decimal256`); the three decimal literals that are infinite or NaN are not applicable
+  - [ ] A decimal travels as an f64 between a backend and Arrow (`Value::Float`), so digits past the sixteenth are noise: a `Value::Decimal` (an i128 or i256 and a scale) would carry them
   - [ ] A decimal with no precision or scale (Ibis `dt.decimal`): `DataType::Decimal` always has both, so `test_decimal_literal[default]` differs from Ibis in its type (the one expected failure of the schema check)
   - [ ] `histogram` with a bin width or a base (Ibis `binwidth=`, `base=`)
   - [ ] ibis-polars: `random()` (needs a source of random numbers per row), `lshift`/`rshift` past bit 62 (they multiply and divide by a power of two)
@@ -71,10 +74,10 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
   - [ ] ibis-clickhouse: `SUBSTRING` (so `substr`, `capitalize`, `left`) counts bytes; `substringUTF8` counts characters
   - [ ] Revisit `test_empty_array_string_join`: it is a hand-written procedure (`crates/ibis-conformance/src/strings.rs`) that asserts NULL, as the Ibis test does, and ibis-rs wraps `ARRAY_TO_STRING` in a `CASE WHEN LEN(x) = 0 THEN NULL` on DuckDB to give it. But DuckDB 2 itself answers `''`, so here ibis-rs differs from what Python Ibis 12 returns on DuckDB 2.0.1 (where the Ibis test, which asserts NULL, presumably fails). Decide which is right when Ibis settles it (follow upstream's fix or mark), and whether the other engines should say NULL or `''`
   - [ ] `join` on SQLite before 3.44 (no `CONCAT_WS`); `strip` takes off Unicode whitespace on Polars and the six ASCII characters elsewhere
-- [ ] test_generic (10 ids left of 230 applicable)
+- [ ] test_generic (3 ids left of 230 applicable: `test_hashbytes` and the two of `test_memtable_construct_from_polars`)
   - [x] Literals of NULL and booleans, `identical_to`, a window in `filter`, `try_cast`, `typeof_`, `hash`, `hexdigest`, casts of arrays and structs, and the plain select, sort and union tests (34 ids)
   - [x] Table slices with negative bounds (`Table::slice`: 13 ids), `sample` by row (3), `order_by([random()])` (1)
-  - [ ] `sample` by block and with a seed (`test_sample[*-block]`, `test_sample_with_seed`: 3 ids). A seed needs a repeatable draw per engine (`TABLESAMPLE ... REPEATABLE`, a seeded `RAND`)
+  - [x] `sample` by block and with a seed (`Table::sample_with`, `RelOp::Sample`: 3 ids). Spark and Impala have a `TABLESAMPLE` too (before the alias on Spark; stored tables and blocks only on Impala) and sample by the filter for now
   - [ ] Revisit `Table::slice` from the end (`t[-3:]`): it numbers and counts every row with window functions (`ROW_NUMBER`, `COUNT(*) OVER ()`), a full table scan, and a sort where the table has an order. Ibis compiles a limit that is an expression (`LIMIT (SELECT COUNT(*) - 3 ...)`), which only counts, but most engines refuse it (so Ibis marks those backends as failing). Options: the computed limit on the engines that take one (DuckDB, and check Postgres, ClickHouse), keeping the window form elsewhere; or two statements (count, then a plain `LIMIT`/`OFFSET`) run by the backend; or refuse where neither is cheap
   - [x] `ibis.memtable` (`memtable`, `Table::in_memory`, `Table::from_rows`: 14 ids, and 13 of test_client, 2 of test_join), `distinct(on=, keep=)` (`Table::distinct_on`: 7), `pivot_longer`/`pivot_wider` (6), `info`/`describe` (7), the two error tests
   - [ ] A memtable is loaded again by every query that reads it (a temporary table made and dropped). Ibis loads it once per connection and drops it when Python collects it; ibis-rs has no such moment. Options: a handle the caller holds (`con.register(&memtable)` returning a guard that drops the table), or small memtables compiled into the query (`SELECT ... UNION ALL SELECT ...`), which would also need no right to create tables
@@ -82,10 +85,10 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
   - [ ] Spark runs out of memory planning a union of 129 queries on the test server (1.5 GB heap), and the Thrift server dies of it: `test_table_info_large` and `test_table_describe_large` do not ask Spark. A hand-written `UNION ALL` of that many fails the same way, so the fix is the one above (fewer queries), or more memory
   - [ ] `pivot_wider` takes the names of the new columns (Ibis queries for them while building); Ibis's `names_prefix`, `names_sep`, `values_fill` and several `values_from` columns are not ported. `pivot_longer`'s `names_pattern`, `names_transform` and `values_transform` neither
   - [ ] `distinct_on` on MySQL and Impala (no `first`/`last` aggregate: a `ROW_NUMBER` per group would do, given an order)
-  - [ ] `test_named_literal` (a table from a value, with no table under it: `SELECT 1 AS one`), `test_memtable_construct_from_polars` (2 ids: a memtable from a Polars `DataFrame`, for ibis-polars)
+  - [ ] `test_memtable_construct_from_polars` (2 ids: a memtable from a Polars `DataFrame`, for ibis-polars; with the four `[polars ...]` ids of `test_create_table_in_memory` in test_client). `Table::of` (a table of one row of values, `test_named_literal`) is a one-row memtable underneath, so it is staged like one: a `SELECT` with no `FROM` would need a relation of its own
   - [ ] `hashbytes` (binary digests; no golden, DuckDB has none in Ibis), `hexdigest` and `hashbytes` with another algorithm than SHA-256, and on SQLite and Polars (needs a SHA-256 in Rust: a dependency)
   - [ ] `try_cast` on Postgres, MySQL and SQLite (a test of the text before the cast would do for numbers)
-  - [ ] `test_column_fill_null[nan_col]` (SQLite only), `test_literal_na[time]`, `test_try_cast[2023-01-01 00:00:00-int-1672531200]`
+  - [x] `test_column_fill_null[nan_col]` (SQLite only), `test_literal_na[time]`, `test_try_cast[2023-01-01 00:00:00-int-1672531200]` (ClickHouse only)
 - [x] test_param: all 21 ids. `param(dtype)` and `Table::bind`
   - [ ] An expression with a parameter left unbound compiles to SQL that names it (`_param_3`), and the engine reports an unknown column: the compiler should say which parameter has no value
   - [ ] `Backend::execute_with(table, values)` as a shorthand for `execute(&table.bind(values)?)`; a statement prepared once and run with several values
@@ -94,11 +97,11 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
   - [ ] `test_catalog_consistency` (with test_client slice 3: catalogs)
-- [ ] test_export: 38 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
+- [ ] test_export: 39 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
   - [ ] `test_roundtrip_partitioned_parquet`: `to_parquet(partition_by=)`. Ibis has it on DuckDB only (`COPY ... (PARTITION_BY ...)`); `read_parquet` with a pattern is there to read it back
   - [ ] The writers take what `execute` returned, so a whole result is in memory first. DuckDB could write its own files (`COPY (query) TO`), and a streaming `execute` would let the others write batch by batch
   - [ ] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `execute` returns every batch at once; a streaming `execute` would come first
-  - [ ] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits (Arrow `Decimal256`)
+  - [x] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits is Arrow's `Decimal256` (Postgres, ClickHouse, SQLite)
   - [ ] `test_cast_non_null`: a cast to a type that takes no NULL (`"!string"`); nullability is a property of a stored column in ibis-rs
   - [ ] ibis-spark: load a column of the null type (`VOID`: the loader casts what it inserts, and nothing casts to `VOID`)
   - [ ] `to_delta` only creates a table (Ibis passes `mode=` on to append or overwrite); `deltalake-core` is on arrow 59, so batches are copied across as an IPC stream. Drop the copy when it moves to the workspace's arrow
@@ -145,6 +148,7 @@ Coverage of the Ibis suite: 1,514 of 1,674 applicable test ids (90%); per module
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
   - [ ] `con.sql(query, schema)` on the `Backend` trait for an explicit schema (today: `Table::sql(query, schema)` directly)
 - [ ] test_join: one id left of 85 applicable, `test_positional_join` (rows joined by position: DuckDB's `POSITIONAL JOIN`, a horizontal concat on Polars; Ibis has it on those two only)
+- [x] test_column: `test_rowid` (`rowid()`, DuckDB and SQLite, as in Ibis). It reads the `rowid` of the table in the `FROM`, so over a query (a filter that became a subquery) the engine reports an unknown column
 - [ ] TPC-DS (100 ids): Ibis's queries, like TPC-H
 - [ ] `GroupedTable.order_by().mutate()`
 - [ ] Timestamp scale in `DataType` (the schema check normalizes `timestamp(6)` away today)

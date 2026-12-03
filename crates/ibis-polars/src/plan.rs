@@ -149,6 +149,11 @@ impl Planner<'_> {
                 self.rel(input)?.slice(*offset as i64, len)
             }
             RelOp::Distinct { input } => self.rel(input)?.unique_stable(None, pl::UniqueKeepStrategy::First),
+            // by row, as a filter by a random number (which a row has none of yet)
+            RelOp::Sample { seed: Some(_), .. } => {
+                return unsupported("a sample that is the same each time (a seed)");
+            }
+            RelOp::Sample { input, fraction, .. } => self.rel(&ibis_core::Rel::sample_filter(input, *fraction))?,
             RelOp::Join { left, right, how, predicates, outputs } => {
                 self.join(left, right, *how, predicates, outputs)?
             }

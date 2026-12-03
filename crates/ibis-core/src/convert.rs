@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use arrow_array::builder::{
-    BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, DurationMicrosecondBuilder,
+    BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, Decimal256Builder, DurationMicrosecondBuilder,
     DurationMillisecondBuilder, DurationNanosecondBuilder, DurationSecondBuilder, Float32Builder, Float64Builder,
     Int8Builder, Int16Builder, Int32Builder, Int64Builder, IntervalYearMonthBuilder, StringBuilder,
     Time64MicrosecondBuilder, TimestampMicrosecondBuilder, UInt8Builder, UInt16Builder, UInt32Builder, UInt64Builder,
@@ -194,6 +194,13 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
         DataType::UInt64 => build!(UInt64Builder, |v| as_i64(v).map(|i| i as u64)),
         DataType::Float32 => build!(Float32Builder, |v| as_f64(v).map(|f| f as f32)),
         DataType::Float64 => build!(Float64Builder, as_f64),
+        // more digits than 128 bits hold; the value still travels as a float
+        DataType::Decimal { precision, scale } if *precision > 38 => {
+            let mul = 10f64.powi(*scale as i32);
+            let a =
+                build!(Decimal256Builder, |v| as_f64(v).and_then(|f| arrow_buffer::i256::from_f64((f * mul).round())));
+            Arc::new(a.as_primitive::<Decimal256Type>().clone().with_precision_and_scale(*precision, *scale)?)
+        }
         DataType::Decimal { precision, scale } => {
             let mul = 10f64.powi(*scale as i32);
             let a = build!(Decimal128Builder, |v| as_f64(v).map(|f| (f * mul).round() as i128));
@@ -342,6 +349,11 @@ pub fn array_value(a: &dyn Array, i: usize) -> Result<Value> {
         ArrowType::UInt64 => Value::Int(a.as_primitive::<UInt64Type>().value(i) as i64),
         ArrowType::Float32 => Value::Float(a.as_primitive::<Float32Type>().value(i) as f64),
         ArrowType::Float64 => Value::Float(a.as_primitive::<Float64Type>().value(i)),
+        ArrowType::Float16 => Value::Float(a.as_primitive::<Float16Type>().value(i).to_f64()),
+        ArrowType::Decimal256(_, s) => {
+            let digits = a.as_primitive::<Decimal256Type>().value(i).to_string();
+            Value::Float(digits.parse::<f64>().unwrap_or(f64::NAN) / 10f64.powi(*s as i32))
+        }
         ArrowType::Decimal128(_, s) => {
             Value::Float(a.as_primitive::<Decimal128Type>().value(i) as f64 / 10f64.powi(*s as i32))
         }

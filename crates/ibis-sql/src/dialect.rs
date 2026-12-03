@@ -90,6 +90,12 @@ pub trait Dialect: Send + Sync {
     fn date_diff(&self, _unit: IntervalUnit, _start: &str, _end: &str) -> Result<Option<String>> {
         Ok(None)
     }
+    /// The clause that samples the FROM item it is written after: `None`
+    /// where the engine has none for this sample, which is then a filter
+    /// by a random number (and cannot take a seed).
+    fn table_sample(&self, _sample: &TableSample) -> Option<String> {
+        None
+    }
     /// The timestamp `micros` (compiled, a BIGINT) microseconds after
     /// 1970-01-01 00:00:00, without a time zone and whatever the session's
     /// is. `None` for `MAKE_TIMESTAMP(micros)`.
@@ -180,6 +186,11 @@ pub trait Dialect: Send + Sync {
         true
     }
 
+    /// Whether a stored table has a `rowid` column that numbers its rows.
+    fn has_rowid(&self) -> bool {
+        false
+    }
+
     /// Whether the engine has `FULL OUTER JOIN`. If not it is a left join
     /// plus the right rows no left row matches.
     fn supports_full_outer_join(&self) -> bool {
@@ -254,6 +265,29 @@ pub struct Unnest {
     pub value: String,
     /// The element's 0-based position, as SQL (used only when asked for).
     pub offset: String,
+}
+
+/// A sample of a FROM item, for `Dialect::table_sample`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableSample {
+    /// 0 to 100.
+    pub percent: f64,
+    /// By block of storage, not by row.
+    pub block: bool,
+    /// The same rows each time.
+    pub seed: Option<u64>,
+    /// The item is a stored table, not a query.
+    pub stored: bool,
+}
+
+impl TableSample {
+    /// `TABLESAMPLE SYSTEM (10) REPEATABLE (1)`, the SQL standard's
+    /// spelling, with `unit` after the number (DuckDB's `PERCENT`).
+    pub fn clause(&self, unit: &str) -> String {
+        let method = if self.block { "SYSTEM" } else { "BERNOULLI" };
+        let seed = self.seed.map(|seed| format!(" REPEATABLE ({seed})")).unwrap_or_default();
+        format!("TABLESAMPLE {method} ({:?}{unit}){seed}", self.percent)
+    }
 }
 
 pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {

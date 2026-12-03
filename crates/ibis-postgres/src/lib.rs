@@ -28,6 +28,11 @@ mod nested;
 pub struct PostgresDialect;
 
 impl Dialect for PostgresDialect {
+    /// A stored table only: a query has no pages to pick.
+    fn table_sample(&self, sample: &ibis_sql::TableSample) -> Option<String> {
+        sample.stored.then(|| sample.clause(""))
+    }
+
     fn name(&self) -> &str {
         "postgres"
     }

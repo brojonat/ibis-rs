@@ -290,6 +290,8 @@ pub enum Func {
     Random,
     /// A new random (version 4) UUID.
     Uuid,
+    /// The number an engine gives each row of a stored table; no arguments.
+    RowId,
     /// `(string, from, to)`: each character of `from` replaced by the one
     /// at its place in `to`.
     Translate,
@@ -624,6 +626,13 @@ pub fn param(dtype: DataType) -> Expr {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Expr::Param(format!("_param_{n}"), dtype)
+}
+
+/// The number the engine gives each row of a stored table (Ibis
+/// `t.rowid()`): unique within the table, and nothing more is promised.
+/// DuckDB and SQLite have one, for a table read as it is stored.
+pub fn rowid() -> Expr {
+    func(Func::RowId, vec![])
 }
 
 /// A random float in `[0, 1)`, drawn again for each row (Ibis `ibis.random()`).
@@ -1493,8 +1502,8 @@ impl Expr {
     /// Format with a C `strftime` pattern, e.g. `"%Y-%m-%d"`. The pattern
     /// is a literal, which is rewritten in the engine's own pattern
     /// language; SQLite alone takes any string expression.
-    pub fn strftime(self, format: impl Into<Expr>) -> Expr {
-        func(Func::Strftime, vec![self, format.into()])
+    pub fn strftime(self, format: impl IntoOperand) -> Expr {
+        func(Func::Strftime, vec![self, format.into_operand()])
     }
 
     // arrays
@@ -2796,6 +2805,7 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
         }
         Random => T::Float64,
+        RowId => T::Int64,
         Uuid => T::Uuid,
         IdenticalTo => T::Boolean,
         // typed from its argument, where the expression is at hand (`Expr::dtype`)

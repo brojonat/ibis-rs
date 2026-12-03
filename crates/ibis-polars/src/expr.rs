@@ -147,6 +147,13 @@ impl Tx<'_> {
 
     pub(crate) fn expr(&self, e: &Expr) -> Result<pl::Expr> {
         Ok(match e {
+            // Polars holds 38 digits, and panics when asked for more
+            Expr::Cast(_, DataType::Decimal { precision, .. })
+            | Expr::Literal(_, DataType::Decimal { precision, .. })
+                if *precision > 38 =>
+            {
+                return unsupported("a decimal of more than 38 digits");
+            }
             Expr::Column(n) => pl::col(format!("{}{n}", self.col_prefix)),
             Expr::Field { rel, name } => match self.field(rel, name) {
                 Some((i, c)) => pl::col(format!("{}{c}", self.scopes[i].prefix)),
@@ -409,6 +416,7 @@ impl Tx<'_> {
             }
             BitwiseNot => (pl::lit(-1) - x).cast(t),
             Random => return unsupported("random"),
+            RowId => return unsupported("a row id"),
             Uuid => return unsupported("uuid"),
             Clip => {
                 let mut s = x;

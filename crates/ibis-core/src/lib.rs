@@ -28,7 +28,7 @@ pub use expr::{
     SortKey, UnaryOp, WindowSpec,
 };
 pub use table::{
-    AsOf, DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, SetKind, Side, Staged, Table, memtable,
+    AsOf, DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, Sampling, SetKind, Side, Staged, Table, memtable,
 };
 pub use value::Value;
 
@@ -38,10 +38,10 @@ pub mod prelude {
     pub use crate::datatypes::{DataType, IntervalUnit, Schema};
     pub use crate::expr::{
         Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, desc, e, greatest, interval,
-        least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, struct_, time,
+        least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, rowid, struct_, time,
         time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
     };
-    pub use crate::table::{AsOf, How, JoinKind, Keep, Table, memtable};
+    pub use crate::table::{AsOf, How, JoinKind, Keep, Sampling, Table, memtable};
     pub use crate::value::Value;
 }
 
@@ -311,6 +311,9 @@ mod tests {
         assert_eq!(dtype(time_from_hms(col("int_col"), 20, 0)).unwrap(), "time");
         assert_eq!(dtype(time("23:59:59").delta(ts().time(), Hour)).unwrap(), "int64");
         assert_eq!(dtype(ts().time().hour()).unwrap(), "int32");
+        // a pattern is text, not the name of a column
+        assert_eq!(dtype(ts().strftime("%Y%m%d")).unwrap(), "string");
+        assert_eq!(dtype(ts().strftime(lit("%Y") + col("string_col"))).unwrap(), "string");
         // ... which has no date in it
         assert!(dtype(ts().time().year()).is_err());
         assert!(dtype(ts().time().delta(ts(), Hour)).is_err());

@@ -113,6 +113,16 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Conformance: `test_json` (13 ids, `crates/ibis-conformance/src/json.rs`) and `test_json_to_pyarrow` of `test_client`, as procedures on Ibis's `json_t` table (a memtable of conformance/memtables.json).
 - `Table::asof_join(right, (on, right_on), AsOf::Backward | AsOf::Forward, by, tolerance)` (Ibis `asof_join`): each row with the nearest row of another table, at or before it or at or after it, among the rows that agree in the `by` columns, optionally no further off than a tolerance. It is a rewrite in ibis-core (a left join on the inequality, then a window that keeps the nearest pair), so it runs on every SQL backend; not on Polars, which has no left join on an inequality.
 - Conformance: `test_asof_join` (8 ids, `crates/ibis-conformance/src/asof.rs`), as procedures with the rows `pandas.merge_asof` gives Ibis's tests.
+- `DataType::Time` (Ibis `time`): a time of day, microseconds since midnight (`Value::Time`, Arrow `time64[us]`). `time("16:20:00")`, `time_from_hms(h, m, s)`, `Expr::time()` (a timestamp's or a string's), `Expr::as_time(format)`, `delta` of two times, and `hour`, `minute`, `second`, `millisecond`, `microsecond` of one. On DuckDB, Postgres, MySQL, Trino, SQLite (as text) and Polars, in expressions, results, `create_table` and `table`; `Unsupported` on ClickHouse, Impala and Spark. `Func::TimeFromHms`, `Func::StringToTime`; `convert::parse_time` and `format_time`.
+- Intervals as values. An interval by itself (a literal, an integer cast to one, a sum of them, the difference of two timestamps or of two dates) compiles to the count of its unit on every backend, and a result holds the column as an Arrow duration: in seconds for seconds and longer units, in the unit itself for finer ones, and as a year-month interval for months, quarters and years. `expr::interval_count`, `IntervalUnit::{nanos, months, arrow_units}`; `DataType::from_arrow` reads a duration as an interval.
+- `Expr::strftime` takes an expression as well as a `&str`. Every engine but SQLite wants a constant, so `Table::select` and `mutate` read a column that is a literal in the selection underneath as that literal, and two string literals around `+` as one (Ibis gets the same from merging the selections).
+- `truncate("ns")`: the same as `"us"`, since a timestamp counts microseconds.
+- `Table::sample_with(fraction, Sampling { block, seed })` (Ibis `sample(method=, seed=)`): `RelOp::Sample`, `TABLESAMPLE` on DuckDB, Postgres (stored tables) and Trino through the new `Dialect::table_sample` hook (`ibis_sql::TableSample`), the filter by a random number elsewhere; a seed on DuckDB and Postgres.
+- `rowid()` (Ibis `t.rowid()`): the `rowid` of a stored table on DuckDB and SQLite (`Func::RowId`, `Dialect::has_rowid`).
+- `Table::of(values)` (Ibis `expr.as_table()`): a table of one row of values that read no table.
+- Decimals of more than 38 digits: `DataType::Decimal` with a precision past 38 is Arrow's `Decimal256`, on Postgres, ClickHouse and SQLite. The value still travels as a float.
+- `"float16"` parses as `float32`: no engine has a half-precision float.
+- Conformance: 11 more ids of `test_temporal` (times of day, interval values, a pattern from a column, truncation to nanoseconds), 9 of `test_generic` (a NULL time, a named literal, samples by block and with a seed, NaN filled like a NULL, a timestamp `try_cast` to an integer), 2 of `test_numeric` (a half-precision literal, a decimal of 76 digits), `test_to_pyarrow_decimal[decimal256]` and `test_rowid`. The three decimal literals that are infinite or NaN are not applicable (an Arrow decimal is neither).
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -165,6 +175,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - ibis-trino: a `varbinary` column in a result is its bytes. Trino sends them as base64, which came back as the bytes of that text.
 - **Breaking:** `DataType` also gains `Json`, and `Func` the four `Json*` variants.
 - ibis-postgres and ibis-mysql: `Backend::table` reports a `json` (or `jsonb`) column as `DataType::Json`; it was `string`. (A Postgres `jsonb` column that `create_table` made for a struct or a map is still that struct or map.)
+- **Breaking:** `DataType` and `Value` gain `Time`, `Func` gains `StringToTime`, `TimeFromHms` and `RowId`, and `RelOp` gains `Sample`: a `match` over any of them needs the new arms.
+- **Breaking:** `DataType::Interval(unit).to_arrow()` is a duration (a year-month interval for months and longer); it was Arrow's month-day-nanosecond interval, which nothing produced. `ibis_sql::default_type_name` names an interval `BIGINT`; it was `Unsupported`. An interval that is not moving a date compiles to its count; it was `Unsupported` ("an interval outside date arithmetic").
+- `Backend::table` reports a `time` column as `DataType::Time` on Postgres, MySQL, Trino and SQLite.
+- A selection over a selection writes a constant of the lower one in place of the column where it is used in an expression, so the SQL of such queries changes (`'%Y%m%d'` where it said `'%Y%m' || t0."suffix"`).
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

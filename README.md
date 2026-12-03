@@ -14,28 +14,28 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,514 of 1,674
+test, whether it is ported, and how each backend does on it: 1,535 of 1,671
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
-Status: pre-alpha. Nine backends, 1,517 ported Ibis tests (1,215 expression
-cases with a result from Python Ibis, 302 tests that are procedures: the
+Status: pre-alpha. Nine backends, 1,538 ported Ibis tests (1,223 expression
+cases with a result from Python Ibis, 315 tests that are procedures: the
 connection API, tables held in memory, results as Arrow, files read and
 written, SQL as text, reductions and windows whose answer is the engine's to
-choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes) and Ibis's 22 TPC-H queries:
+choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes, intervals, samples) and Ibis's 22 TPC-H queries:
 
-| backend | Ibis tests (1,517) | TPC-H (22) |
+| backend | Ibis tests (1,538) | TPC-H (22) |
 |---|---|---|
-| DuckDB | 1,504 (13 expected failures: as in Ibis no sample correlation and no URL functions; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
-| Polars (default) | 1,440 (77 expected failures, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,476 (41 expected failures: no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,464 (53 expected failures: the two shared ones, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,454 (63 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,397 (120 expected failures: the two shared ones, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 1,078 (439 expected failures: the two shared ones, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 1,040 (477 expected failures: the two shared ones, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 1,018 (499 expected failures: the two shared ones, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| DuckDB | 1,520 (18 expected failures: as in Ibis no sample correlation, no URL functions and no decimal of more than 38 digits; NaN is not NULL, and an interval's type is an integer; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
+| Polars (default) | 1,453 (85 expected failures, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no row id, no decimal of more than 38 digits, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
+| Trino | 1,490 (48 expected failures: no seed for a sample, no row id, no decimal of more than 38 digits, an interval's type is an integer, no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
+| Postgres | 1,481 (57 expected failures: the two shared ones, no row id, an interval's type is an integer, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
+| Spark SQL | 1,463 (75 expected failures: the two shared ones, no time of day (the Thrift server refuses the type), no seed for a sample, no row id, no decimal of more than 38 digits, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
+| ClickHouse | 1,408 (130 expected failures: the two shared ones, no time of day, no seed for a sample, no row id, an interval's type is an integer, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
+| SQLite | 1,097 (441 expected failures: the two shared ones, no seed for a sample, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
+| Impala | 1,050 (488 expected failures: the two shared ones, no time of day, no seed for a sample, no row id, no decimal of more than 38 digits, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
+| MySQL | 1,033 (505 expected failures: the two shared ones, no seed for a sample, no row id, no decimal of more than 38 digits, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
 
-Output column names and types match Ibis's on all 1,215 expression cases but
+Output column names and types match Ibis's on all 1,223 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
 Ported so far: `test_generic`, `test_numeric`, `test_string`, `test_aggregation`,
 `test_temporal`, `test_join`, `test_window`, `test_set_ops`,
@@ -186,6 +186,25 @@ t.describe()?;                                          // a row per column: cou
   `describe`; its `pivot_longer` unnests an array instead, where the engine
   has arrays). `describe` needs `quantile` for numbers and `mode` for strings,
   which not every engine has.
+
+### Samples, row ids and tables of one row
+
+```rust
+t.sample(0.1)?;                                                        // about a tenth of the rows, drawn by row
+t.sample_with(0.1, Sampling { block: true, seed: None })?;            // ... by block of storage
+t.sample_with(0.1, Sampling { block: false, seed: Some(1234) })?;     // ... the same rows each time
+t.select([rowid().name("id")])?;                                       // the number the engine gives each row
+Table::of([lit(1).name("one"), now().name("at")])?;                    // one row of values that read no table
+```
+
+- `sample` keeps each row or not by a random number, so it reads the whole
+  table. By block, DuckDB, Postgres (a stored table only) and Trino pick whole
+  blocks of storage with `TABLESAMPLE SYSTEM` and read about that fraction;
+  the other engines sample by row whatever is asked, as in Ibis.
+- A seed is DuckDB's and Postgres's (a stored table only) to take; elsewhere
+  it is `Unsupported`.
+- `rowid()` is the `rowid` of a table as DuckDB and SQLite store it: unique,
+  and nothing more is promised.
 
 ### Files
 
@@ -346,7 +365,7 @@ Column references come in two forms, as in Ibis: `col("x")` is unbound (Ibis's
 to `t` (Ibis's `t.x`), which is what joins, correlated subqueries and
 `EXISTS` need.
 
-### Dates and intervals
+### Dates, times and intervals
 
 ```rust
 use ibis_rs::IntervalUnit::*;
@@ -362,6 +381,11 @@ col("millis").as_timestamp(Millisecond);                 // ... or another unit,
 col("text").as_timestamp("%m/%d/%y");  col("text").as_date("%m/%d/%y");  // a string, by a C strptime pattern
 col("ts").bucket(interval(5, Minute));                   // the start of the 5-minute bucket it falls in
 
+col("ended") - col("started");               // an interval: the whole seconds between two timestamps
+col("due").date() - date("2026-01-01");      // ... and the days between two dates
+col("ts").time();  time("16:20:00");  time_from_hms(col("h"), 30, 0);   // a time of day
+col("text").as_time("%H:%M:%S");  time("23:59:59").delta(col("ts").time(), Hour);
+
 let utc = DataType::Timestamp { tz: Some("UTC".into()) };
 col("ts").cast(utc.clone()).ge(now() - interval(1, Day));   // a zone for a timestamp; the moment the query runs
 today();                                                     // ... and its date, in UTC
@@ -371,11 +395,26 @@ An interval is what a timestamp or a date is moved by. It compiles as part of
 that arithmetic, one step for each interval in it, so a sum of intervals works
 on the engines that have no interval values (SQLite) or take only one in an
 addition (MySQL, Impala). A week is 7 days and a quarter 3 months. Units go
-down to the microsecond (the millisecond on SQLite and Trino). An interval is
-not yet a value a query returns: the difference of two timestamps has a type
-(`interval('s')`), and no backend reads such a column back. `delta` is the
-difference as a number: it counts the boundaries of the unit between the two,
-so from 23:59 to 00:01 is one day. A number becomes the same timestamp on
+down to the microsecond (the millisecond on SQLite and Trino).
+
+An interval by itself is a number, the count of its unit, on every engine:
+`interval(90, Minute)`, an integer cast to one, sums of them (in the finer of
+their units), the whole seconds between two timestamps (rounded down) and the
+days between two dates. No engine's own interval type is used, so MySQL,
+SQLite and Impala have interval values like the rest, and what an engine
+calls the type of one is an integer. A result holds the column as an Arrow
+duration: in seconds for seconds and longer units, in the unit itself below
+that. Months, quarters and years have no length and come back as Arrow's
+year-month interval. `delta` is the difference as a number in a unit of your
+choice: it counts the boundaries of the unit between the two, so from 23:59
+to 00:01 is one day.
+
+A time of day (`DataType::Time`, Arrow `time64[us]`) comes from text, from a
+timestamp or from its fields, has `hour`, `minute`, `second`, `millisecond`
+and `microsecond`, and two of them are a `delta` apart. DuckDB, Postgres,
+MySQL, Trino, SQLite (as text) and Polars have the type; ClickHouse and Impala
+have none, and Spark's Thrift server refuses its own, so it is `Unsupported`
+on those three. A number becomes the same timestamp on
 every engine, whatever time zone its session is in. A pattern is C's
 (`%Y-%m-%d`), translated to each engine's own; where the text does not match
 the result is NULL. Buckets are of a fixed width (weeks or shorter), counted

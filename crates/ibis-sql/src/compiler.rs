@@ -445,6 +445,24 @@ impl RelCompiler<'_> {
                 Ok(s)
             }
 
+            RelOp::Sample { input, fraction, block, seed } => {
+                let stored = matches!(input.op, RelOp::Table { .. } | RelOp::InMemory { .. });
+                let sample = crate::TableSample { percent: fraction * 100.0, block: *block, seed: *seed, stored };
+                match self.d.table_sample(&sample) {
+                    Some(clause) => {
+                        // a stored table is `"t" AS t0`; anything else is sampled as a subquery
+                        let mut s = self.rel(input)?;
+                        if !stored {
+                            s = self.wrap(s, &input.schema)?;
+                        }
+                        s.from = format!("{} {clause}", s.from);
+                        Ok(s)
+                    }
+                    None if seed.is_some() => unsupported(self.d, "a sample that is the same each time (a seed)"),
+                    None => self.rel(&Rel::sample_filter(input, *fraction)),
+                }
+            }
+
             RelOp::Distinct { input } => {
                 let mut s = self.rel(input)?;
                 // DISTINCT goes under the ordering: engines reject
@@ -739,6 +757,12 @@ impl ExprCompiler<'_> {
             Expr::Func(Func::Range, args) if self.dtype(&args[0])?.is_temporal() => {
                 self.sql(&ibis_core::expr::timestamp_range_expr(args)?)?
             }
+            // a column the engine keeps of its own, read like one
+            Expr::Func(Func::RowId, _) => match (d.has_rowid(), &self.qual) {
+                (true, Some(a)) => format!("{a}.rowid"),
+                (true, None) => "rowid".into(),
+                (false, _) => return unsupported(d, "a row id"),
+            },
             // two times of day are apart by the units since midnight
             Expr::Func(Func::Delta, args) if self.dtype(&args[0])? == DataType::Time => {
                 self.sql(&ibis_core::expr::time_delta_expr(args)?)?

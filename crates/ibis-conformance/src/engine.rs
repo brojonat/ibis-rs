@@ -23,6 +23,33 @@ fn test(id: &str, run: impl Fn(&dyn Backend, &Target) -> Result<()> + Send + Syn
 pub(crate) fn cases() -> Vec<ClientCase> {
     let mut v = vec![];
 
+    // NaN filled like a NULL: where NaN is NULL, which is SQLite (as in
+    // Ibis, whose test expects what pandas's `fillna` does).
+    v.push(
+        test("test_column_fill_null[nan_col]", |b, target| {
+            let missing = || col("missing");
+            let t = target.fx.alltypes.mutate([lit(f64::NAN).cast(DataType::Float64).name("missing")])?;
+            let got = rows(b, &t.select([missing().fill_null(0.0).name("missing")])?)?;
+            let other = got.iter().find(|row| row[..] != [Value::Float(0.0)]);
+            check(other.is_none() && !got.is_empty(), || format!("{} rows, one of them {other:?}", got.len()))
+        })
+        .notimpl(&["duckdb", "polars", "postgres", "mysql", "clickhouse", "trino", "spark", "impala"]),
+    );
+
+    // A timestamp cast to an integer where that can fail: the seconds
+    // since 1970 on ClickHouse and Impala, NULL or an error elsewhere (as
+    // in Ibis, which has `test_try_cast_null` for the engines that say
+    // NULL; its Spark timestamp is the kind with a zone, which does cast,
+    // and its Impala says NULL where this one counts).
+    v.push(
+        test("test_try_cast[2023-01-01 00:00:00-int-1672531200]", |b, target| {
+            let seconds = timestamp("2023-01-01 00:00:00").try_cast(DataType::Int64);
+            let got = rows(b, &target.fx.alltypes.select([seconds.name("tmp")])?.limit(1, 0))?;
+            check(got == [[Value::Int(1_672_531_200)]], || format!("want 1672531200, got {got:?}"))
+        })
+        .notimpl(&["duckdb", "sqlite", "polars", "postgres", "mysql", "trino", "spark"]),
+    );
+
     // The name each engine gives a boolean. Where there is no `typeof`
     // the Ibis test passes without asking, and so does this one.
     v.push(test("test_null_literal_typed_typeof", |b, target| {
@@ -75,14 +102,17 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         })
         .notimpl(no_random),
     );
-    // A sample has the table's columns and no more than its rows. (Ibis's
-    // `method="block"` and `seed=` are not ported: `sample` draws by row.)
-    for (id, filtered) in [("subquery-row", true), ("table-row", false)] {
+    // A sample has the table's columns and no more than its rows, by row
+    // or by block of storage (where an engine samples blocks; by row
+    // elsewhere, as in Ibis).
+    let methods = [("subquery-row", true, false), ("table-row", false, false)];
+    let blocks = [("subquery-block", true, true), ("table-block", false, true)];
+    for (id, filtered, block) in methods.into_iter().chain(blocks) {
         let run = move |b: &dyn Backend, target: &Target| {
             let t = target.fx.alltypes.clone();
             let t = if filtered { t.filter([col("int_col").ge(2)])? } else { t };
             let total = rows(b, &t.aggregate([count().name("n")])?)?;
-            let sample = t.sample(0.1)?;
+            let sample = t.sample_with(0.1, Sampling { block, seed: None })?;
             check(sample.schema() == t.schema(), || format!("the sample's columns are {}", sample.schema()))?;
             let drawn = rows(b, &sample)?.len() as i64;
             check(matches!(total[..], [ref row] if matches!(row[..], [Value::Int(n)] if drawn <= n)), || {
@@ -91,6 +121,18 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         };
         v.push(test(&format!("test_sample[{id}]"), run).notimpl(no_random));
     }
+    // With a seed the same rows come back each time: on DuckDB, and on
+    // Postgres for a stored table (as in Ibis). No other engine takes one.
+    v.push(
+        test("test_sample_with_seed", |b, target| {
+            let sample = target.fx.alltypes.sample_with(0.1, Sampling { block: false, seed: Some(1234) })?;
+            let (first, second) = (rows(b, &sample)?, rows(b, &sample)?);
+            check(!first.is_empty() && first == second, || {
+                format!("want the same rows twice, got {} and {}", first.len(), second.len())
+            })
+        })
+        .notimpl(&["sqlite", "polars", "mysql", "clickhouse", "trino", "spark", "impala"]),
+    );
     v.push(
         test("test_sample_memtable", |b, _| {
             let t = Table::from_rows(&["x"], &(1..=4).map(|x| vec![Value::Int(x)]).collect::<Vec<_>>())?;

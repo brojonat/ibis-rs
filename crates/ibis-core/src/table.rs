@@ -51,6 +51,23 @@ impl PartialEq for Rel {
     }
 }
 
+/// How `Table::sample_with` picks rows: by row unless `block`, and anew
+/// each time unless there is a `seed`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sampling {
+    pub block: bool,
+    pub seed: Option<u64>,
+}
+
+impl Rel {
+    /// A sample by row of `input` as the filter it is where an engine has
+    /// no sampling of its own: the rows a random number picks.
+    pub fn sample_filter(input: &Arc<Rel>, fraction: f64) -> Rel {
+        let keep = crate::expr::random().lt(crate::expr::lit(fraction));
+        Rel::new(RelOp::Filter { input: input.clone(), predicates: vec![keep] }, input.schema.clone())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RelOp {
     /// A named table in the backend's catalog.
@@ -122,6 +139,15 @@ pub enum RelOp {
         column: String,
         offset: Option<String>,
         keep_empty: bool,
+    },
+    /// About `fraction` of the rows of `input`, picked by row or by block
+    /// of storage, and the same ones each time where there is a `seed`
+    /// (`Table::sample_with`).
+    Sample {
+        input: Arc<Rel>,
+        fraction: f64,
+        block: bool,
+        seed: Option<u64>,
     },
     /// The same rows, given a name that the SQL of a later `Sql` can read
     /// them by (Ibis `t.alias(name)`).
@@ -234,6 +260,9 @@ impl Rel {
             },
             RelOp::Limit { input, n, offset } => RelOp::Limit { input: r(input)?, n: *n, offset: *offset },
             RelOp::Distinct { input } => RelOp::Distinct { input: r(input)? },
+            RelOp::Sample { input, fraction, block, seed } => {
+                RelOp::Sample { input: r(input)?, fraction: *fraction, block: *block, seed: *seed }
+            }
             RelOp::Join { left, right, how, predicates, outputs } => RelOp::Join {
                 left: r(left)?,
                 right: r(right)?,
@@ -266,6 +295,7 @@ impl Rel {
             | RelOp::Sort { input, .. }
             | RelOp::Limit { input, .. }
             | RelOp::Unnest { input, .. }
+            | RelOp::Sample { input, .. }
             | RelOp::Distinct { input } => vec![input],
             RelOp::Join { left, right, .. } | RelOp::SetOp { left, right, .. } => vec![left, right],
         }
@@ -296,6 +326,7 @@ impl Rel {
             | RelOp::Alias { input, .. }
             | RelOp::Sort { input, .. }
             | RelOp::Limit { input, .. }
+            | RelOp::Sample { input, .. }
             | RelOp::Distinct { input } => inherit(input, &mut input.schema.names().map(|n| (n, n))),
             RelOp::Unnest { input, column, .. } => {
                 inherit(input, &mut input.schema.names().filter(|n| n != column).map(|n| (n, n)))
@@ -436,6 +467,13 @@ impl Table {
         schema.fields.iter_mut().for_each(|f| f.nullable = true);
         let data = Arc::new(conform_to(&data, &schema)?);
         Ok(Table::from_rel(Rel::new(RelOp::InMemory { name: scratch_name("memtable"), data }, schema)))
+    }
+
+    /// A table of one row holding `values`, which read no table (Ibis
+    /// `expr.as_table()`): `Table::of([lit(1).name("one")])` is
+    /// `SELECT 1 AS one`. The row is a one-row memtable underneath.
+    pub fn of(values: impl IntoIterator<Item = Expr>) -> Result<Table> {
+        Table::from_rows(&["_"], &[vec![Value::Int(0)]])?.select(values)
     }
 
     /// A table of rows of values (Ibis `ibis.memtable(rows, columns=names)`).
@@ -906,6 +944,23 @@ impl Table {
             return invalid(format!("sample: a fraction is between 0 and 1, got {fraction}"));
         }
         self.filter([crate::expr::random().lt(crate::expr::lit(fraction))])
+    }
+
+    /// `sample`, with a say in how (Ibis `t.sample(fraction, method=,
+    /// seed=)`). By block, whole blocks of storage are kept or not, which
+    /// reads about that fraction of the table where the engine samples a
+    /// stored table itself (DuckDB, Postgres, Trino) and is by row
+    /// elsewhere. With a seed the same rows come back each time, on DuckDB
+    /// and for a stored table on Postgres; no other engine takes one.
+    pub fn sample_with(&self, fraction: f64, how: Sampling) -> Result<Table> {
+        if how == Sampling::default() {
+            return self.sample(fraction);
+        }
+        if !(0.0..=1.0).contains(&fraction) {
+            return invalid(format!("sample: a fraction is between 0 and 1, got {fraction}"));
+        }
+        let op = RelOp::Sample { input: self.rel.clone(), fraction, block: how.block, seed: how.seed };
+        Ok(self.wrap(op, self.schema().clone()))
     }
 
     /// This table with a value for each parameter (Ibis

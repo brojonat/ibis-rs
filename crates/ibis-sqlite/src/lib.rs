@@ -44,6 +44,10 @@ fn like_to_glob(p: &str) -> String {
 }
 
 impl Dialect for SqliteDialect {
+    fn has_rowid(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str {
         "sqlite"
     }
