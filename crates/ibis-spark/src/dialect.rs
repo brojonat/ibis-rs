@@ -41,6 +41,23 @@ pub(crate) fn unsupported<T>(op: impl Into<String>) -> Result<T> {
 }
 
 impl Dialect for SparkDialect {
+    fn database_keyword(&self) -> Option<&'static str> {
+        Some("DATABASE")
+    }
+    fn current_database_query(&self) -> &'static str {
+        "SELECT current_database()"
+    }
+    fn list_databases_query(&self, catalog: Option<&str>) -> String {
+        let of = catalog.map_or(String::new(), |c| format!(" IN {}", self.quote_ident(c)));
+        format!("SHOW DATABASES{of}")
+    }
+    fn current_catalog_query(&self) -> Option<&'static str> {
+        Some("SELECT current_catalog()")
+    }
+    fn list_catalogs_query(&self) -> Option<&'static str> {
+        Some("SHOW CATALOGS")
+    }
+
     fn name(&self) -> &str {
         "spark"
     }

@@ -22,13 +22,13 @@ mod dialect;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
-use ibis_core::{Backend, DataType, Error, Field, Result, Schema, Table, Value};
+use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
 use ibis_hiveserver2::{Connection, Options, ResultSet, Values};
-use ibis_sql::{Dialect, SqlClient, compile};
+use ibis_sql::{Dialect, SqlClient, Target, compile};
 
 pub use dialect::ImpalaDialect;
 use dialect::quote_str;
@@ -39,7 +39,9 @@ const INSERT_BYTES: usize = 1 << 17;
 const INSERT_ROWS: usize = 10_000;
 
 pub struct Impala {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: ImpalaDialect,
 }
 
@@ -241,7 +243,13 @@ impl Impala {
         // UPPER, ...), as on every other backend. An Impala before 4.1 has
         // no such option and keeps counting bytes.
         let _ = conn.execute("SET UTF8_MODE=true");
-        Ok(Impala { conn: Mutex::new(conn), dialect: ImpalaDialect })
+        Ok(Impala { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: ImpalaDialect })
+    }
+
+    /// ` IN database` for the database this connection's tables are in, when it is not the current one.
+    fn in_database(&self) -> String {
+        let parts: Vec<String> = self.namespace.parts().map(|part| self.dialect.quote_ident(part)).collect();
+        if parts.is_empty() { String::new() } else { format!(" IN {}", parts.join(".")) }
     }
 
     fn run(&self, sql: &str) -> Result<ResultSet> {
@@ -268,8 +276,16 @@ impl SqlClient for Impala {
         self.execute_statement(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        for statement in insert_statements(&self.dialect, &self.dialect.quote_ident(name), schema, data)? {
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(Impala { conn: self.conn.clone(), namespace, dialect: ImpalaDialect }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        for statement in insert_statements(&self.dialect, &to.sql(&self.dialect)?, schema, data)? {
             self.execute_statement(&statement)?;
         }
         Ok(())
@@ -294,7 +310,7 @@ impl Backend for Impala {
     }
 
     fn table(&self, name: &str) -> Result<Table> {
-        let q = self.dialect.quote_ident(name);
+        let q = self.ident(name)?;
         // name, type, comment
         let described = self
             .raw_sql(&format!("DESCRIBE {q}"))
@@ -306,12 +322,12 @@ impl Backend for Impala {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
         let mut names: Vec<String> = self
-            .raw_sql("SHOW TABLES")?
+            .raw_sql(&format!("SHOW TABLES{}", self.in_database()))?
             .into_iter()
             .filter_map(|r| match r.into_iter().next() {
                 Some(Value::String(s)) => Some(s),

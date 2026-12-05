@@ -96,6 +96,10 @@ impl std::ops::Deref for Cached<'_> {
     }
 }
 
+fn no<T>(backend: &str, op: &str) -> Result<T> {
+    Err(Error::Unsupported { backend: backend.to_string(), op: op.to_string() })
+}
+
 /// A backend compiles the IR to something its engine runs, runs it, and
 /// returns Arrow data shaped like the Ibis output schema (`table.schema()`).
 pub trait Backend: Send + Sync {
@@ -129,6 +133,78 @@ pub trait Backend: Send + Sync {
     ) -> Result<()>;
 
     fn list_tables(&self) -> Result<Vec<String>>;
+
+    /// The database a table's name is looked up in (Ibis
+    /// `con.current_database`). In the engines that keep their databases in
+    /// catalogs, a database is what their SQL calls a schema.
+    fn current_database(&self) -> Result<String> {
+        no(self.name(), "databases")
+    }
+
+    /// The databases there are (Ibis `con.list_databases`): those of the
+    /// current catalog, or of the one this is a [`Backend::catalog`] of.
+    fn list_databases(&self) -> Result<Vec<String>> {
+        no(self.name(), "databases")
+    }
+
+    /// Create a database (Ibis `con.create_database`). With `force`, one
+    /// that is already there is not an error.
+    fn create_database(&self, name: &str, force: bool) -> Result<()> {
+        let _ = (name, force);
+        no(self.name(), "create_database")
+    }
+
+    /// Drop a database (Ibis `con.drop_database`). With `force`, one that
+    /// is not there is not an error.
+    fn drop_database(&self, name: &str, force: bool) -> Result<()> {
+        let _ = (name, force);
+        no(self.name(), "drop_database")
+    }
+
+    /// This connection with the tables of the database `name` in place of
+    /// those of the current one (Ibis's `database=` argument): `table`,
+    /// `create_table`, `insert`, `drop_table`, `list_tables` and the rest
+    /// work on that database's tables.
+    ///
+    /// A table bound there says where it is, so a query may read tables of
+    /// several databases, and may be run on either connection.
+    fn database(&self, name: &str) -> Result<Box<dyn Backend>> {
+        let _ = name;
+        no(self.name(), "databases")
+    }
+
+    /// The catalog the current database is in (Ibis `con.current_catalog`).
+    fn current_catalog(&self) -> Result<String> {
+        no(self.name(), "catalogs")
+    }
+
+    /// The catalogs there are (Ibis `con.list_catalogs`).
+    fn list_catalogs(&self) -> Result<Vec<String>> {
+        no(self.name(), "catalogs")
+    }
+
+    /// Create a catalog (Ibis `con.create_catalog`). With `force`, one that
+    /// is already there is not an error.
+    fn create_catalog(&self, name: &str, force: bool) -> Result<()> {
+        let _ = (name, force);
+        no(self.name(), "create_catalog")
+    }
+
+    /// Drop a catalog (Ibis `con.drop_catalog`). With `force`, one that is
+    /// not there is not an error.
+    fn drop_catalog(&self, name: &str, force: bool) -> Result<()> {
+        let _ = (name, force);
+        no(self.name(), "drop_catalog")
+    }
+
+    /// This connection with the databases of the catalog `name` in place of
+    /// those of the current one (Ibis's `catalog=` argument):
+    /// `list_databases`, `create_database`, `drop_database` and `database`
+    /// work on that catalog's databases.
+    fn catalog(&self, name: &str) -> Result<Box<dyn Backend>> {
+        let _ = name;
+        no(self.name(), "catalogs")
+    }
 
     /// Create (or replace) a table from Arrow data, with the data's schema.
     fn create_table(&self, name: &str, data: &[RecordBatch]) -> Result<()> {

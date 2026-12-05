@@ -68,11 +68,35 @@ impl Rel {
     }
 }
 
+/// Where a table is when it is not where the connection looks for a name by
+/// itself: the database it is in (a schema, in the engines whose databases
+/// are schemas of a catalog), and the catalog that database is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Namespace {
+    pub catalog: Option<String>,
+    pub database: Option<String>,
+}
+
+impl Namespace {
+    /// The connection's own catalog and database.
+    pub const CURRENT: &'static Namespace = &Namespace { catalog: None, database: None };
+
+    pub fn is_current(&self) -> bool {
+        self.catalog.is_none() && self.database.is_none()
+    }
+
+    /// The names a table's name is qualified with, outermost first.
+    pub fn parts(&self) -> impl Iterator<Item = &str> {
+        self.catalog.as_deref().into_iter().chain(self.database.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RelOp {
-    /// A named table in the backend's catalog.
+    /// A named table of the backend, in `namespace`.
     Table {
         name: String,
+        namespace: Namespace,
     },
     /// A table that holds its rows (Ibis `ibis.memtable`), shaped like the
     /// relation's schema. A backend loads them for the query that reads
@@ -459,7 +483,14 @@ fn check_unique(fields: &[Field]) -> Result<()> {
 impl Table {
     /// An unbound table reference with a known schema (Ibis `ibis.table(schema, name)`).
     pub fn named(name: &str, schema: Schema) -> Table {
-        Table::from_rel(Rel::new(RelOp::Table { name: name.to_string() }, schema))
+        Table::named_in(Namespace::CURRENT, name, schema)
+    }
+
+    /// `Table::named` for a table of another database than the connection's
+    /// current one. Backends build this in `Backend::table`.
+    pub fn named_in(namespace: &Namespace, name: &str, schema: Schema) -> Table {
+        let op = RelOp::Table { name: name.to_string(), namespace: namespace.clone() };
+        Table::from_rel(Rel::new(op, schema))
     }
 
     /// A table of Arrow data with this schema (Ibis `ibis.memtable(data,
@@ -525,7 +556,9 @@ impl Table {
                     name
                 }
             };
-            Ok(Arc::new(Rel { id: rel.id, op: RelOp::Table { name }, schema: rel.schema.clone() }))
+            // a loaded table is the connection's own, whatever database it is read with
+            let op = RelOp::Table { name, namespace: Namespace::default() };
+            Ok(Arc::new(Rel { id: rel.id, op, schema: rel.schema.clone() }))
         };
         let rel = self.rel.rebuild(&leaf, &Ok)?;
         let staged = found.into_inner();

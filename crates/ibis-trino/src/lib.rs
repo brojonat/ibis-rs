@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
-use ibis_core::{Backend, DataType, Error, Field, Result, Schema, Table, Value};
+use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
 use ibis_sql::json::{value_from_json, value_to_json};
-use ibis_sql::{Dialect, SqlClient, compile, quote_str};
+use ibis_sql::{Dialect, SqlClient, Target, compile, quote_str};
 use serde_json::Value as Json;
 
 pub use dialect::TrinoDialect;
@@ -46,6 +46,8 @@ pub struct Trino {
     authorization: Option<String>,
     catalog: String,
     schema: String,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: TrinoDialect,
 }
 
@@ -244,10 +246,23 @@ impl Trino {
                 .then(|| format!("Basic {}", base64(format!("{}:{}", u.user, u.password).as_bytes()))),
             catalog: u.catalog.to_string(),
             schema: if u.schema.is_empty() { "default" } else { u.schema }.to_string(),
+            namespace: Namespace::default(),
             dialect: TrinoDialect,
         };
         trino.run("SELECT 1")?;
         Ok(trino)
+    }
+
+    /// The `information_schema` of the catalog this connection's tables are in.
+    fn information_schema(&self) -> String {
+        let catalog = self.namespace.catalog.as_deref().map(|c| format!("{}.", self.dialect.quote_ident(c)));
+        format!("{}information_schema", catalog.unwrap_or_default())
+    }
+
+    /// The schema this connection's tables are in, as SQL. Trino keeps the
+    /// names of schemas in lower case.
+    fn schema_sql(&self) -> String {
+        self.namespace.database.as_deref().map_or("current_schema".to_string(), |s| quote_str(&s.to_lowercase()))
     }
 
     /// One protocol request: start `sql`, or fetch the page at `next`.
@@ -422,8 +437,25 @@ impl SqlClient for Trino {
         Ok(Schema::new(fields))
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let statements = insert_statements(&self.dialect, &self.dialect.quote_ident(name), schema, data)?;
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(Trino {
+            agent: self.agent.clone(),
+            endpoint: self.endpoint.clone(),
+            user: self.user.clone(),
+            authorization: self.authorization.clone(),
+            catalog: self.catalog.clone(),
+            schema: self.schema.clone(),
+            namespace,
+            dialect: TrinoDialect,
+        }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        let statements = insert_statements(&self.dialect, &to.sql(&self.dialect)?, schema, data)?;
         let next = AtomicUsize::new(0);
         let worker = || -> Result<()> {
             while let Some(stmt) = statements.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -457,8 +489,10 @@ impl Backend for Trino {
 
     fn table(&self, name: &str) -> Result<Table> {
         let rows = self.run(&format!(
-            "SELECT column_name, data_type, is_nullable FROM information_schema.columns \
-             WHERE table_schema = current_schema AND table_name = {} ORDER BY ordinal_position",
+            "SELECT column_name, data_type, is_nullable FROM {}.columns \
+             WHERE table_schema = {} AND table_name = {} ORDER BY ordinal_position",
+            self.information_schema(),
+            self.schema_sql(),
             quote_str(&name.to_lowercase())
         ))?;
         if rows.is_empty() {
@@ -475,12 +509,14 @@ impl Backend for Trino {
                 other => Err(Error::Other(format!("trino: unexpected information_schema.columns row {other:?}"))),
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
-        self.strings(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema ORDER BY table_name",
-        )
+        self.strings(&format!(
+            "SELECT table_name FROM {}.tables WHERE table_schema = {} ORDER BY table_name",
+            self.information_schema(),
+            self.schema_sql()
+        ))
     }
 }

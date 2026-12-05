@@ -21,7 +21,7 @@ use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, rows_to_b
 use ibis_core::{
     AggFunc, AggOptions, Backend, BinaryOp, DataType, Error, Expr, Field, Func, Result, Schema, Table, Value,
 };
-use ibis_sql::{Dialect, ExprCompiler, SqlClient, compile, quote_str};
+use ibis_sql::{Dialect, ExprCompiler, SqlClient, Target, compile, quote_str};
 use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
 
@@ -50,6 +50,17 @@ impl Dialect for SqliteDialect {
 
     fn name(&self) -> &str {
         "sqlite"
+    }
+    // A database is a file that is attached, `main` being the one opened;
+    // no statement creates one.
+    fn database_keyword(&self) -> Option<&'static str> {
+        None
+    }
+    fn current_database_query(&self) -> &'static str {
+        "SELECT 'main'"
+    }
+    fn list_databases_query(&self, _catalog: Option<&str>) -> String {
+        "SELECT name FROM pragma_database_list ORDER BY seq".into()
     }
     fn version_query(&self) -> &'static str {
         "SELECT sqlite_version() AS version"
@@ -557,8 +568,8 @@ impl SqlClient for Sqlite {
         self.conn.lock().unwrap().execute_batch(sql).map_err(|e| exec_err(sql, e))
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let q = self.dialect.quote_ident(name);
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        let q = to.sql(&self.dialect)?;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|e| exec_err("BEGIN", e))?;
         let placeholders = vec!["?"; schema.len()].join(", ");

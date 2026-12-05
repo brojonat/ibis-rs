@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,543 Ibis tests (1,223 expression cases, 320 procedures) + 22 TPC-H queries. DuckDB 1,525, Trino 1,494, Postgres 1,485, Spark 1,467, Polars 1,456, ClickHouse 1,411, SQLite 1,099, Impala 1,052, MySQL 1,036; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,540 of 1,668 applicable test ids (92%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,555 Ibis tests (1,223 expression cases, 332 procedures) + 22 TPC-H queries. DuckDB 1,534, Trino 1,503, Postgres 1,494, Spark 1,476, Polars 1,456, ClickHouse 1,418, SQLite 1,101, Impala 1,059, MySQL 1,043; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,552 of 1,668 applicable test ids (93%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -98,7 +98,7 @@ Coverage of the Ibis suite: 1,540 of 1,668 applicable test ids (92%); per module
   - [ ] `test_range_expression_bounds`: a range frame whose bounds are intervals over a timestamp order (`range=(-interval(seconds=10), 0)`); `Bound` holds a row count only
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
-  - [ ] `test_catalog_consistency` (with test_client slice 3: catalogs)
+  - [x] `test_catalog_consistency`: `current_catalog` is among `list_catalogs`
 - [ ] test_export: 39 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
   - [ ] `test_roundtrip_partitioned_parquet`: `to_parquet(partition_by=)`. Ibis has it on DuckDB only (`COPY ... (PARTITION_BY ...)`); `read_parquet` with a pattern is there to read it back
   - [ ] The writers take what `execute` returned, so a whole result is in memory first. DuckDB could write its own files (`COPY (query) TO`), and a streaming `execute` would let the others write batch by batch
@@ -140,7 +140,11 @@ Coverage of the Ibis suite: 1,540 of 1,668 applicable test ids (92%); per module
   - [x] `con.sql` on Polars, through `polars-sql` (the Polars project's own crate, the `sql` feature of `polars`)
   - [ ] `upsert` where there is no `MERGE`: MySQL (`INSERT ... ON DUPLICATE KEY UPDATE`) and SQLite (`ON CONFLICT DO UPDATE`) have their own forms, both needing a unique index on the column; Ibis does not use them either
   - [ ] ClickHouse temporary tables: need a `session_id` on every request, and a session takes one request at a time
-  - [ ] Slice 3: catalogs and databases (`list_catalogs`, `list_databases`, `create_database`, tables addressed by database)
+  - [x] Slice 3: catalogs and databases. `Backend::{current_database, list_databases, create_database, drop_database, current_catalog, list_catalogs}`; `Backend::database(name)` and `Backend::catalog(name)` are the connection with that database's tables or that catalog's databases (Ibis's `database=` and `catalog=`); `RelOp::Table` carries a `Namespace`. 11 ids ported, and the three create-catalog ids as expected failures on all nine (Ibis skips them on these backends)
+  - [ ] `con.database(name)` on SQLite for an attached database (`"aux"."t"` works in SQL; `Sqlite::table` reads `pragma_table_info` of `main` only), and a way to attach one
+  - [ ] `rename_table` on `con.database(..)`: whether a new name by itself stays in the table's database differs by engine (Postgres and DuckDB want it unqualified; MySQL and ClickHouse move the table to the current database)
+  - [ ] `create_catalog` / `drop_catalog`: DuckDB's `ATTACH`/`DETACH` and Trino's `CREATE CATALOG ... USING connector` (which needs `catalog.management=dynamic` on the server) are the two candidates; neither is Ibis's `create_catalog`
+  - [ ] `list_tables` on DuckDB lists the tables of every schema and catalog (a table name in two schemas is listed twice); on `con.database(..)` it lists that database's only
   - [x] Slice 4: `ibis.memtable`: test_in_memory_table (5), the filter, aggregate and self-join of one, test_insert_from_memtable, test_create_table_in_memory from Arrow batches and from a memtable (4). 25 of test_client's 78 applicable ids are still missing
   - [ ] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `Polars::register` takes a `DataFrame`; the other backends would need it as Arrow
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test

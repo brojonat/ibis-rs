@@ -228,6 +228,37 @@ pub trait Dialect: Send + Sync {
     fn version_query(&self) -> &'static str {
         "SELECT VERSION() AS version"
     }
+    /// What `CREATE` and `DROP` call a database: `SCHEMA` where the
+    /// engine's databases are the schemas of a catalog. None where no
+    /// statement creates one.
+    fn database_keyword(&self) -> Option<&'static str> {
+        Some("SCHEMA")
+    }
+    /// A query for the database a table's name is looked up in: one row,
+    /// one column of text.
+    fn current_database_query(&self) -> &'static str {
+        "SELECT CURRENT_SCHEMA()"
+    }
+    /// A query for the names of the databases of `catalog`, or of the
+    /// current catalog: one column of text.
+    fn list_databases_query(&self, catalog: Option<&str>) -> String {
+        let of = catalog.map_or(String::new(), |c| format!(" WHERE catalog_name = {}", crate::quote_str(c)));
+        format!("SELECT DISTINCT schema_name FROM information_schema.schemata{of} ORDER BY 1")
+    }
+    /// A query for the catalog the current database is in, or None where
+    /// the engine has no catalogs.
+    fn current_catalog_query(&self) -> Option<&'static str> {
+        None
+    }
+    /// A query for the names of the catalogs, where there are catalogs.
+    fn list_catalogs_query(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether a connection reaches the tables of another catalog than its
+    /// own. (A Postgres connection is to one database, which is its catalog.)
+    fn reaches_other_catalogs(&self) -> bool {
+        true
+    }
     /// Whether one query can read a temporary table twice. (MySQL cannot:
     /// "Can't reopen table".)
     fn temporary_read_twice(&self) -> bool {

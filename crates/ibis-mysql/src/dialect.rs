@@ -21,6 +21,15 @@ impl Dialect for MySqlDialect {
     fn temporary_read_twice(&self) -> bool {
         false
     }
+    fn database_keyword(&self) -> Option<&'static str> {
+        Some("DATABASE")
+    }
+    fn current_database_query(&self) -> &'static str {
+        "SELECT DATABASE()"
+    }
+    fn list_databases_query(&self, _catalog: Option<&str>) -> String {
+        "SELECT schema_name FROM information_schema.schemata ORDER BY 1".into()
+    }
 
     fn quote_ident(&self, s: &str) -> String {
         format!("`{}`", s.replace('`', "``"))

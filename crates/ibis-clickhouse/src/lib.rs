@@ -19,9 +19,9 @@ mod tests;
 
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
-use ibis_core::{Backend, DataType, Error, Field, Result, Schema, Table, Value};
+use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
 use ibis_sql::json::{value_from_json, value_to_json};
-use ibis_sql::{Dialect, SqlClient, compile};
+use ibis_sql::{Dialect, SqlClient, Target, compile};
 
 pub use dialect::ClickHouseDialect;
 use dialect::quote_str;
@@ -55,6 +55,8 @@ pub struct ClickHouse {
     database: String,
     user: String,
     password: String,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: ClickHouseDialect,
 }
 
@@ -285,10 +287,16 @@ impl ClickHouse {
             database: if u.database.is_empty() { "default" } else { u.database }.to_string(),
             user: if u.user.is_empty() { "default" } else { u.user }.to_string(),
             password: u.password.to_string(),
+            namespace: Namespace::default(),
             dialect: ClickHouseDialect,
         };
         ch.send("SELECT 1", None)?;
         Ok(ch)
+    }
+
+    /// The database this connection's tables are in, as SQL.
+    fn database_sql(&self) -> String {
+        self.namespace.database.as_deref().map_or("currentDatabase()".to_string(), quote_str)
     }
 
     /// POST one statement. With `data`, the statement goes in the URL and the
@@ -353,8 +361,24 @@ impl SqlClient for ClickHouse {
         self.execute_statement(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let q = self.dialect.quote_ident(name);
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(ClickHouse {
+            agent: self.agent.clone(),
+            endpoint: self.endpoint.clone(),
+            database: self.database.clone(),
+            user: self.user.clone(),
+            password: self.password.clone(),
+            namespace,
+            dialect: ClickHouseDialect,
+        }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        let q = to.sql(&self.dialect)?;
         let mut body = String::new();
         if schema.fields.iter().any(|f| f.dtype.is_nested()) {
             // arrays, tuples and maps travel as JSON; a NULL one becomes the type's default
@@ -442,7 +466,8 @@ impl Backend for ClickHouse {
 
     fn table(&self, name: &str) -> Result<Table> {
         let rows = self.raw_sql(&format!(
-            "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = {} ORDER BY position",
+            "SELECT name, type FROM system.columns WHERE database = {} AND table = {} ORDER BY position",
+            self.database_sql(),
             quote_str(name)
         ))?;
         if rows.is_empty() {
@@ -460,11 +485,14 @@ impl Backend for ClickHouse {
                 other => Err(Error::Other(format!("clickhouse: unexpected system.columns row {other:?}"))),
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
-        let rows = self.raw_sql("SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name")?;
+        let rows = self.raw_sql(&format!(
+            "SELECT name FROM system.tables WHERE database = {} ORDER BY name",
+            self.database_sql()
+        ))?;
         Ok(rows
             .into_iter()
             .filter_map(|r| match r.into_iter().next() {

@@ -57,6 +57,16 @@ fn format_datetime_pattern(fmt: &str) -> Result<String> {
 }
 
 impl Dialect for ClickHouseDialect {
+    fn database_keyword(&self) -> Option<&'static str> {
+        Some("DATABASE")
+    }
+    fn current_database_query(&self) -> &'static str {
+        "SELECT currentDatabase()"
+    }
+    fn list_databases_query(&self, _catalog: Option<&str>) -> String {
+        "SELECT name FROM system.databases ORDER BY name".into()
+    }
+
     fn name(&self) -> &str {
         "clickhouse"
     }

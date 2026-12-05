@@ -31,6 +31,20 @@ impl Dialect for TrinoDialect {
     fn name(&self) -> &str {
         "trino"
     }
+    // A database is a schema of a catalog.
+    fn current_database_query(&self) -> &'static str {
+        "SELECT current_schema"
+    }
+    fn list_databases_query(&self, catalog: Option<&str>) -> String {
+        let of = catalog.map_or(String::new(), |c| format!("{}.", self.quote_ident(c)));
+        format!("SELECT schema_name FROM {of}information_schema.schemata ORDER BY 1")
+    }
+    fn current_catalog_query(&self) -> Option<&'static str> {
+        Some("SELECT current_catalog")
+    }
+    fn list_catalogs_query(&self) -> Option<&'static str> {
+        Some("SELECT catalog_name FROM system.metadata.catalogs ORDER BY 1")
+    }
     fn temporary(&self) -> Option<&'static str> {
         None
     }

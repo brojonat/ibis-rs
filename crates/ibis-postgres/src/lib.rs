@@ -10,16 +10,17 @@
 
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
 use chrono::{NaiveDate, NaiveDateTime};
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, rows_to_batch};
 use ibis_core::{
-    AggFunc, AggOptions, Backend, BinaryOp, DataType, Error, Expr, Field, Func, Lambda, Result, Schema, Table, Value,
+    AggFunc, AggOptions, Backend, BinaryOp, DataType, Error, Expr, Field, Func, Lambda, Namespace, Result, Schema,
+    Table, Value,
 };
 use ibis_sql::json::{decode_nested, value_to_json};
-use ibis_sql::{Dialect, ExprCompiler, SqlClient, compile, quote_str};
+use ibis_sql::{Dialect, ExprCompiler, SqlClient, Target, compile, quote_str};
 use postgres::types::{FromSql, Kind, Type};
 use postgres::{Client, NoTls, Row};
 
@@ -38,6 +39,23 @@ impl Dialect for PostgresDialect {
     }
     fn version_query(&self) -> &'static str {
         "SELECT current_setting('server_version') AS version"
+    }
+    // A database is a schema; a catalog is what Postgres calls a database,
+    // and a connection is to one of them.
+    fn current_database_query(&self) -> &'static str {
+        "SELECT current_schema()::text"
+    }
+    fn list_databases_query(&self, _catalog: Option<&str>) -> String {
+        "SELECT schema_name::text FROM information_schema.schemata ORDER BY 1".into()
+    }
+    fn current_catalog_query(&self) -> Option<&'static str> {
+        Some("SELECT current_database()::text")
+    }
+    fn list_catalogs_query(&self) -> Option<&'static str> {
+        Some("SELECT datname::text FROM pg_database WHERE NOT datistemplate ORDER BY 1")
+    }
+    fn reaches_other_catalogs(&self) -> bool {
+        false
     }
     fn merge(&self) -> bool {
         true
@@ -421,7 +439,9 @@ fn to_char_format(fmt: &str) -> Result<String> {
 }
 
 pub struct Postgres {
-    client: Mutex<Client>,
+    client: Arc<Mutex<Client>>,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: PostgresDialect,
 }
 
@@ -696,7 +716,7 @@ fn csv_field(v: &Value) -> String {
 
 impl Postgres {
     pub fn new(client: Client) -> Self {
-        Postgres { client: Mutex::new(client), dialect: PostgresDialect }
+        Postgres { client: Arc::new(Mutex::new(client)), namespace: Namespace::default(), dialect: PostgresDialect }
     }
 
     /// Connect with a libpq-style string, e.g. `host=localhost user=postgres dbname=ibis_testing`
@@ -724,22 +744,30 @@ impl SqlClient for Postgres {
     }
 
     /// A struct and a map are both JSONB: a comment says which, and of what.
-    fn after_create(&self, name: &str, schema: &Schema) -> Vec<String> {
-        let q = |n: &str| self.dialect.quote_ident(n);
+    fn after_create(&self, to: &Target, schema: &Schema) -> Result<Vec<String>> {
+        let table = to.sql(&self.dialect)?;
         let comment = |f: &Field| {
             let text = quote_str(&format!("{TYPE_COMMENT}{}", f.dtype));
-            format!("COMMENT ON COLUMN {}.{} IS {text}", q(name), q(&f.name))
+            format!("COMMENT ON COLUMN {table}.{} IS {text}", self.dialect.quote_ident(&f.name))
         };
-        schema.fields.iter().filter(|f| f.dtype.is_nested()).map(comment).collect()
+        Ok(schema.fields.iter().filter(|f| f.dtype.is_nested()).map(comment).collect())
+    }
+
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(Postgres { client: self.client.clone(), namespace, dialect: PostgresDialect }))
     }
 
     fn statement(&self, sql: &str) -> Result<()> {
         self.execute_batch(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
         let _ = schema;
-        let copy = format!("COPY {} FROM STDIN (FORMAT csv)", self.dialect.quote_ident(name));
+        let copy = format!("COPY {} FROM STDIN (FORMAT csv)", to.sql(&self.dialect)?);
         let mut client = self.client.lock().unwrap();
         let mut w = client.copy_in(&copy).map_err(|e| exec_err(&copy, e))?;
         for b in data {
@@ -787,14 +815,20 @@ impl Backend for Postgres {
     fn table(&self, name: &str) -> Result<Table> {
         // the comment is where `create_table` wrote the Ibis type of a nested column;
         // a temporary table is in a schema of its own, and hides a lasting one of its name
+        let schema = match &self.namespace.database {
+            Some(database) => quote_str(database),
+            None => format!(
+                "COALESCE((SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relname = {} AND n.oid = pg_my_temp_schema()), current_schema())",
+                quote_str(name)
+            ),
+        };
         let sql = format!(
             "SELECT column_name::text, data_type::text, numeric_precision, numeric_scale, udt_name::text, \
              col_description(format('%I.%I', table_schema, table_name)::regclass, ordinal_position), \
              is_nullable::text \
              FROM information_schema.columns \
-             WHERE table_name = {name} AND table_schema = COALESCE( \
-               (SELECT n.nspname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-                WHERE c.relname = {name} AND n.oid = pg_my_temp_schema()), current_schema()) \
+             WHERE table_name = {name} AND table_schema = {schema} \
              ORDER BY ordinal_position",
             name = quote_str(name)
         );
@@ -820,13 +854,14 @@ impl Backend for Postgres {
                 field
             })
             .collect();
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
-        let rows = self.raw_sql(
-            "SELECT table_name::text FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY 1",
-        )?;
+        let schema = self.namespace.database.as_deref().map_or("current_schema()".to_string(), quote_str);
+        let rows = self.raw_sql(&format!(
+            "SELECT table_name::text FROM information_schema.tables WHERE table_schema = {schema} ORDER BY 1"
+        ))?;
         Ok(rows
             .into_iter()
             .filter_map(|r| match r.into_iter().next() {

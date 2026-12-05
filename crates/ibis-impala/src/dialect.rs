@@ -50,6 +50,16 @@ fn strftime_to_impala_format(fmt: &str) -> Result<String> {
 }
 
 impl Dialect for ImpalaDialect {
+    fn database_keyword(&self) -> Option<&'static str> {
+        Some("DATABASE")
+    }
+    fn current_database_query(&self) -> &'static str {
+        "SELECT current_database()"
+    }
+    fn list_databases_query(&self, _catalog: Option<&str>) -> String {
+        "SHOW DATABASES".into()
+    }
+
     fn name(&self) -> &str {
         "impala"
     }

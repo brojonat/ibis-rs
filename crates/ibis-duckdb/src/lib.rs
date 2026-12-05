@@ -4,20 +4,30 @@
 //! overrides. Results come back as Arrow natively and are conformed to the
 //! Ibis output schema (e.g. HUGEINT sums -> int64).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
 use duckdb::Connection;
 use duckdb::arrow::datatypes::SchemaRef;
 use ibis_core::convert::conform_batch;
-use ibis_core::{AggFunc, AggOptions, Backend, Error, Expr, Result, Schema, Table};
-use ibis_sql::{Dialect, ExprCompiler, SqlClient, compile};
+use ibis_core::{AggFunc, AggOptions, Backend, Error, Expr, Namespace, Result, Schema, Table};
+use ibis_sql::{Dialect, ExprCompiler, SqlClient, Target, compile, quote_str};
 
 pub struct DuckDbDialect;
 
 impl Dialect for DuckDbDialect {
     fn has_rowid(&self) -> bool {
         true
+    }
+
+    // A database is a schema; a catalog is a database file that is attached.
+    // The databases listed are those of every catalog (as in Ibis), which
+    // is where `information_schema` and `pg_catalog` are.
+    fn current_catalog_query(&self) -> Option<&'static str> {
+        Some("SELECT CURRENT_DATABASE()")
+    }
+    fn list_catalogs_query(&self) -> Option<&'static str> {
+        Some("SELECT DISTINCT catalog_name FROM information_schema.schemata ORDER BY 1")
     }
     fn supports_positional_join(&self) -> bool {
         true
@@ -109,7 +119,9 @@ impl Dialect for DuckDbDialect {
 }
 
 pub struct DuckDb {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: DuckDbDialect,
 }
 
@@ -119,7 +131,7 @@ fn exec_err(sql: &str, e: duckdb::Error) -> Error {
 
 impl DuckDb {
     pub fn new(conn: Connection) -> Self {
-        DuckDb { conn: Mutex::new(conn), dialect: DuckDbDialect }
+        DuckDb { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: DuckDbDialect }
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -157,7 +169,8 @@ impl DuckDb {
             self.dialect.quote_ident(&name),
             files.join(", ")
         ))?;
-        self.table(&name)
+        // a temporary view is the connection's, whichever database this is of
+        DuckDb { conn: self.conn.clone(), namespace: Namespace::default(), dialect: DuckDbDialect }.table(&name)
     }
 
     /// Run one or more statements that return no rows.
@@ -175,9 +188,24 @@ impl SqlClient for DuckDb {
         self.execute_batch(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(DuckDb { conn: self.conn.clone(), namespace, dialect: DuckDbDialect }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        // checks that a table of a catalog is said to be in a database
+        to.sql(&self.dialect)?;
         let conn = self.conn.lock().unwrap();
-        let mut app = conn.appender(name).map_err(|e| exec_err("<appender>", e))?;
+        let app = match (&to.namespace.catalog, &to.namespace.database) {
+            (Some(catalog), Some(database)) => conn.appender_to_catalog_and_db(to.name, catalog, database),
+            (_, Some(database)) => conn.appender_to_db(to.name, database),
+            _ => conn.appender(to.name),
+        };
+        let mut app = app.map_err(|e| exec_err("<appender>", e))?;
         // The appender takes no Arrow null array; a column of that type
         // goes in as integers, all NULL, which DuckDB casts to the column.
         let mut sent = schema.clone();
@@ -212,11 +240,12 @@ impl Backend for DuckDb {
     }
 
     fn table(&self, name: &str) -> Result<Table> {
-        let sql = format!("SELECT * FROM {} LIMIT 0", self.dialect.quote_ident(name));
+        let ident = self.ident(name)?;
+        let sql = format!("SELECT * FROM {ident} LIMIT 0");
         let (_, schema) = self.query(&sql)?;
         let mut schema = Schema::from_arrow(&schema)?;
         // the types come with the query; which columns are NOT NULL does not
-        let sql = format!("DESCRIBE {}", self.dialect.quote_ident(name));
+        let sql = format!("DESCRIBE {ident}");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&sql).map_err(|e| exec_err(&sql, e))?;
         let described = stmt
@@ -228,7 +257,7 @@ impl Backend for DuckDb {
                 field.nullable = null != "NO";
             }
         }
-        Ok(Table::named(name, schema))
+        Ok(Table::named_in(&self.namespace, name, schema))
     }
 
     fn read_parquet(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
@@ -244,7 +273,13 @@ impl Backend for DuckDb {
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
-        let sql = "SELECT table_name FROM information_schema.tables ORDER BY 1";
+        // every table a name by itself reaches, or those of the database named
+        let of = |column: &str, name: &Option<String>| name.as_ref().map(|n| format!("{column} = {}", quote_str(n)));
+        let ns = &self.namespace;
+        let only: Vec<String> =
+            [of("table_catalog", &ns.catalog), of("table_schema", &ns.database)].into_iter().flatten().collect();
+        let filter = if only.is_empty() { String::new() } else { format!(" WHERE {}", only.join(" AND ")) };
+        let sql = &format!("SELECT table_name FROM information_schema.tables{filter} ORDER BY 1");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(sql).map_err(|e| exec_err(sql, e))?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| exec_err(sql, e))?;

@@ -1339,3 +1339,35 @@ Other things from the same batch:
   into a column name; `IntoOperand` is the trait for "a value, or an
   expression". Only the full run caught it (the filtered runs covered the
   new case, not the old one).
+
+## Databases and catalogs
+
+- A connection "in another database" cannot be the same session with its
+  default database switched, even on the HTTP backends where that is one
+  header. A cross-database join reads a table of each: the one named by
+  itself must still resolve in the current database. So a table bound
+  through `con.database(..)` carries its `Namespace` in the IR and is
+  written qualified, and `execute` does not depend on which handle runs it.
+- In-memory tables are staged as temporary tables, and a temporary table
+  cannot be put in a named schema (Postgres: "cannot create temporary
+  relation in non-temporary schema"). Had `SqlClient::load` read the
+  client's own namespace, a memtable query run from `con.database(..)`
+  would have staged its tables in the wrong place. The namespace is an
+  explicit argument (`Target`) instead, and `with_memtables` passes the
+  current one.
+- DuckDB's `information_schema.schemata` lists the schemas of every
+  catalog, and `information_schema` and `pg_catalog` are in the catalogs
+  `system` and `temp`, not in the database's own. Filtering by
+  `current_database()` leaves only `main`; Ibis lists across catalogs
+  (`DISTINCT`), and so do we.
+- Postgres's `CREATE SCHEMA` and `DROP SCHEMA` take no catalog before the
+  name, though a table may be written `"catalog"."schema"."table"`. The
+  handle for the current catalog is therefore the plain connection.
+- Trino and Spark keep the names of schemas in lower case; `table` on
+  Trino compares against the lowered name.
+- `SHOW DATABASES` and `SHOW CATALOGS` cannot be a subquery, but a
+  `Table::sql` with nothing built on it runs as written, and
+  `rows_to_batch` ignores columns past the schema's: that is how one
+  shared function reads names from Impala (`name, comment`) and Spark.
+- A unit test matched the `Debug` text of a `RelOp::Table`
+  (`Table { name: "x" }`) and broke when the variant gained a field.

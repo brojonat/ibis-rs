@@ -28,7 +28,8 @@ pub use expr::{
     SortKey, UnaryOp, WindowSpec,
 };
 pub use table::{
-    AsOf, DerefMap, GroupedTable, How, JoinKind, JoinPred, Rel, RelOp, Sampling, SetKind, Side, Staged, Table, memtable,
+    AsOf, DerefMap, GroupedTable, How, JoinKind, JoinPred, Namespace, Rel, RelOp, Sampling, SetKind, Side, Staged,
+    Table, memtable,
 };
 pub use value::Value;
 
@@ -451,7 +452,7 @@ mod tests {
         assert_eq!((staged[0].id, staged[0].data.len(), staged[0].reads), (t.rel().id, 1, 2));
         // (a bound column in the join's condition still names the memtable: by its id)
         let tree = format!("{:?}", loaded.rel().op);
-        assert_eq!(tree.matches(&format!("Table {{ name: {:?} }}", staged[0].name)).count(), 2, "{tree}");
+        assert_eq!(tree.matches(&format!("Table {{ name: {:?}, ", staged[0].name)).count(), 2, "{tree}");
         assert_eq!(loaded.rel().id, q.rel().id);
         // another name the next time, so two queries at once do not share a table
         assert_ne!(q.staged().unwrap().1[0].name, staged[0].name);

@@ -87,6 +87,44 @@ impl Drop for Temp<'_> {
     }
 }
 
+/// A database no other test uses, dropped when this goes with the tables a
+/// test that failed left in it.
+struct TempDb<'a> {
+    backend: &'a dyn Backend,
+    name: String,
+}
+
+impl<'a> TempDb<'a> {
+    fn create(backend: &'a dyn Backend) -> Result<TempDb<'a>> {
+        let name = format!("ibis_db_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        backend.create_database(&name, false)?;
+        Ok(TempDb { backend, name })
+    }
+
+    /// The connection with this database's tables.
+    fn tables(&self) -> Result<Box<dyn Backend>> {
+        self.backend.database(&self.name)
+    }
+}
+
+impl Drop for TempDb<'_> {
+    fn drop(&mut self) {
+        // best effort: the test's own result is what matters
+        if let Ok(there) = self.tables() {
+            for table in there.list_tables().unwrap_or_default() {
+                let _ = there.drop_table(&table, true);
+            }
+        }
+        let _ = self.backend.drop_database(&self.name, true);
+    }
+}
+
+/// One column of integers as the data of a table.
+fn integers(name: &str, values: &[i64]) -> Result<[arrow_array::RecordBatch; 1]> {
+    let rows: Vec<Vec<Value>> = values.iter().map(|v| vec![Value::Int(*v)]).collect();
+    Ok([rows_to_batch(&Schema::of(&[(name, DataType::Int64)]), &rows)?])
+}
+
 /// The row Ibis's memtable tests are made of: `(1, 2.0, "3")`.
 fn mixed() -> Vec<Vec<Value>> {
     vec![vec![1.into(), 2.0.into(), "3".into()]]
@@ -728,8 +766,186 @@ pub fn all() -> Vec<ClientCase> {
             gone(b, cached.name())
         }),
     ));
+    // Catalogs and databases. A database is what an engine with catalogs
+    // calls a schema. The names are those of this repository's test
+    // servers, which are Ibis's but for MySQL's `ibis_testing` and Impala's
+    // `default`.
+    let no_catalogs = ["clickhouse", "impala", "mysql", "polars", "sqlite"];
+    v.push(
+        case("test_list_catalogs", |b, _| {
+            let want: &[&str] = match b.name() {
+                "duckdb" | "trino" => &["memory"],
+                "postgres" => &["postgres", "ibis_testing"],
+                "spark" => &["spark_catalog"],
+                _ => &[],
+            };
+            let got = b.list_catalogs()?;
+            let missing: Vec<&&str> = want.iter().filter(|c| !got.iter().any(|g| g == **c)).collect();
+            check(missing.is_empty(), || format!("{missing:?} are not among the catalogs {got:?}"))
+        })
+        .notimpl(&no_catalogs),
+    );
+    v.push(
+        case("test_list_database_contents", |b, _| {
+            let want: &[&str] = match b.name() {
+                "clickhouse" => &["system", "default", "ibis_testing"],
+                "duckdb" => &["pg_catalog", "main", "information_schema"],
+                "impala" => &["default", "_impala_builtins"],
+                "mysql" => &["ibis_testing", "information_schema"],
+                "postgres" => &["public", "information_schema"],
+                "sqlite" => &["main"],
+                "trino" => &["default", "information_schema"],
+                _ => &[],
+            };
+            let got = b.list_databases()?;
+            let missing: Vec<&&str> = want.iter().filter(|d| !got.iter().any(|g| g == **d)).collect();
+            check(missing.is_empty(), || format!("{missing:?} are not among the databases {got:?}"))
+        })
+        .notimpl(&["polars"]),
+    );
+    // Catalogs created and dropped. Ibis runs these on the backends that
+    // have a statement for it (SQL Server, DataFusion, Snowflake) and skips
+    // them on the nine here, none of which creates a catalog in ibis-rs
+    // either: the methods are there, and every backend says no.
+    let scratch = |kind: &str| format!("ibis_{kind}_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    v.push(
+        case("test_create_catalog", move |b, _| {
+            let catalog = scratch("catalog");
+            b.create_catalog(&catalog, false)?;
+            let listed = b.list_catalogs();
+            b.drop_catalog(&catalog, false)?;
+            let listed = listed?;
+            check(listed.contains(&catalog), || format!("{catalog} is not among {listed:?}"))?;
+            let left = b.list_catalogs()?;
+            check(!left.contains(&catalog), || format!("{catalog} was dropped, yet is among {left:?}"))
+        })
+        .notimpl(&crate::ALL_BACKENDS),
+    );
+    for (id, listing) in [("test_create_catalog_database", false), ("test_list_catalogs_databases", true)] {
+        let c = case(id, move |b, _| {
+            let (catalog, database) = (scratch("catalog"), scratch("db"));
+            b.create_catalog(&catalog, false)?;
+            let in_catalog = || -> Result<()> {
+                let there = b.catalog(&catalog)?;
+                there.create_database(&database, false)?;
+                let listed = there.list_databases();
+                there.drop_database(&database, false)?;
+                let listed = listed?;
+                check(!listing || listed.contains(&database), || format!("{database} is not among {listed:?}"))
+            };
+            let done = in_catalog();
+            b.drop_catalog(&catalog, false)?;
+            done
+        });
+        v.push(c.notimpl(&crate::ALL_BACKENDS));
+    }
+    // Created, listed, dropped, gone: dropped by name, and by name within
+    // the current catalog where the engine has catalogs.
+    for (id, in_catalog) in [("None", false), ("current_catalog", true)] {
+        let c = case(&format!("test_create_database[{id}]"), move |b, _| {
+            let name = scratch("db");
+            b.create_database(&name, false)?;
+            let listed = b.list_databases();
+            let catalog = match in_catalog.then(|| b.current_catalog()) {
+                // no catalogs: Ibis's test passes None for the catalog there too
+                None | Some(Err(Error::Unsupported { .. })) => None,
+                Some(catalog) => Some(catalog?),
+            };
+            let dropped = match catalog {
+                Some(catalog) => b.catalog(&catalog).and_then(|c| c.drop_database(&name, false)),
+                None => b.drop_database(&name, false),
+            };
+            let listed = listed?;
+            dropped?;
+            check(listed.contains(&name), || format!("{name} is not among {listed:?}"))?;
+            let left = b.list_databases()?;
+            check(!left.contains(&name), || format!("{name} was dropped, yet is among {left:?}"))
+        });
+        v.push(c.notimpl(&["polars", "sqlite"]));
+    }
+    v.push(
+        case("test_list_databases", |b, _| {
+            let databases = b.list_databases()?;
+            let unique: std::collections::HashSet<&String> = databases.iter().collect();
+            check(unique.len() == databases.len(), || format!("a database is listed twice: {databases:?}"))
+        })
+        .notimpl(&["polars"]),
+    );
+    // A table created, filled, read and dropped in another database than
+    // the current one: Ibis's `database=` argument is the connection asked
+    // for that database's tables.
+    let no_database = ["polars", "sqlite"];
+    v.push(
+        case("test_insert_with_database_specified", |b, _| {
+            let db = TempDb::create(b)?;
+            let there = db.tables()?;
+            let t = Temp::table(there.as_ref());
+            let data = integers("a", &[1, 2, 3])?;
+            there.create_table(&t.name, &data)?;
+            there.insert(&t.name, &data, false)?;
+            let got = rows(b, &there.table(&t.name)?.aggregate([count().name("n")])?)?;
+            check(got == [[Value::Int(6)]], || format!("want 6 rows, got {got:?}"))?;
+            there.drop_table(&t.name, false)
+        })
+        .notimpl(&no_database),
+    );
+    // A name by itself is a table of the current database only.
+    v.push(
+        case("test_no_accidental_cross_database_table_load", |b, _| {
+            let db = TempDb::create(b)?;
+            let there = db.tables()?;
+            let t = Temp::table(b);
+            b.create_empty_table(&t.name, &Schema::of(&[("a", DataType::Int64)]))?;
+            there.create_empty_table(&t.name, &Schema::of(&[("b", DataType::String)]))?;
+            let here = b.table(&t.name)?.schema().to_string();
+            check(here == "a: int64", || format!("the table of the current database is {here}"))?;
+            b.drop_table(&t.name, false)?;
+            check(b.table(&t.name).is_err(), || format!("{} was dropped, yet a name by itself finds one", t.name))?;
+            let other = there.table(&t.name)?.schema().to_string();
+            check(other == "b: string", || format!("the table of the other database is {other}"))?;
+            there.drop_table(&t.name, false)?;
+            b.drop_database(&db.name, false)
+        })
+        .notimpl(&no_database),
+    );
+    v.push(
+        case("test_cross_database_join", |b, _| {
+            let db = TempDb::create(b)?;
+            let there = db.tables()?;
+            let (left, right) = (Temp::table(b), Temp::table(there.as_ref()));
+            let pair = |second: &str, values: [i64; 2]| -> Result<[arrow_array::RecordBatch; 1]> {
+                let schema = Schema::of(&[("a", DataType::Int64), (second, DataType::Int64)]);
+                Ok([rows_to_batch(&schema, &[values.map(Value::Int).to_vec()])?])
+            };
+            b.create_table(&left.name, &pair("b", [1, 2])?)?;
+            there.create_table(&right.name, &pair("c", [1, 3])?)?;
+            let joined = b.table(&left.name)?.join(&there.table(&right.name)?, ["a"], JoinKind::Inner)?;
+            let names: Vec<&str> = joined.schema().names().collect();
+            check(names == ["a", "b", "c"], || format!("the columns are {names:?}"))?;
+            let got = rows(b, &joined)?;
+            check(got == [[1, 2, 3].map(Value::Int)], || format!("want one row of 1, 2, 3, got {got:?}"))?;
+            b.drop_table(&left.name, false)?;
+            there.drop_table(&right.name, false)?;
+            b.drop_database(&db.name, false)
+        })
+        .notimpl(&no_database),
+    );
+
     // ibis/backends/tests/test_api.py: what a connection says of itself.
     let api = |id: &str, run: Run| ClientCase { module: "test_api", id: id.into(), run, notimpl: vec![] };
+    v.push(
+        api(
+            "test_catalog_consistency",
+            Box::new(|b, _| {
+                let catalogs = b.list_catalogs()?;
+                let current = b.current_catalog()?;
+                check(catalogs.contains(&current), || {
+                    format!("the current catalog {current:?} is not among {catalogs:?}")
+                })
+            }),
+        )
+        .notimpl(&no_catalogs),
+    );
     v.push(api(
         "test_backend_name",
         Box::new(|b, target| {

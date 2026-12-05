@@ -64,7 +64,8 @@ fn snake(name: &str) -> String {
 
 /// `CREATE TABLE` DDL for `schema` (no `OR REPLACE`: not portable).
 pub fn create_table_sql(d: &dyn Dialect, name: &str, schema: &Schema) -> Result<String> {
-    crate::ddl::create_table_statement(d, name, schema, false)
+    let to = crate::ddl::Target { namespace: ibis_core::Namespace::CURRENT, name };
+    crate::ddl::create_table_statement(d, &to, schema, false)
 }
 
 pub(crate) fn unsupported<T>(d: &dyn Dialect, what: impl Into<String>) -> Result<T> {
@@ -312,9 +313,10 @@ impl RelCompiler<'_> {
     /// A relation usable in a FROM clause under `alias`.
     fn source(&self, r: &Rel, alias: &str) -> Result<String> {
         match &r.op {
-            RelOp::Table { name } | RelOp::InMemory { name, .. } => {
-                return Ok(format!("{} AS {alias}", self.d.quote_ident(name)));
+            RelOp::Table { name, namespace } => {
+                return Ok(format!("{} AS {alias}", crate::ddl::qualified(self.d, namespace, name)?));
             }
+            RelOp::InMemory { name, .. } => return Ok(format!("{} AS {alias}", self.d.quote_ident(name))),
             RelOp::Sql { query, views } => return Ok(format!("({}) AS {alias}", self.sql_query(query, views)?)),
             RelOp::View { input } | RelOp::Alias { input, .. } => return self.source(input, alias),
             _ => {}
@@ -327,7 +329,11 @@ impl RelCompiler<'_> {
         match &r.op {
             // an in-memory table reads as a table of its name: a backend
             // puts a loaded table in its place before it runs the query
-            RelOp::Table { name } | RelOp::InMemory { name, .. } => {
+            RelOp::Table { name, namespace } => {
+                let a = self.alias();
+                Ok(Select::aliased(format!("{} AS {a}", crate::ddl::qualified(self.d, namespace, name)?), a))
+            }
+            RelOp::InMemory { name, .. } => {
                 let a = self.alias();
                 Ok(Select::aliased(format!("{} AS {a}", q(name)), a))
             }

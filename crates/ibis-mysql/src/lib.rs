@@ -20,12 +20,12 @@ mod dialect;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
-use ibis_core::{Backend, DataType, Error, Field, Result, Schema, Table, Value};
-use ibis_sql::{Dialect, SqlClient, compile};
+use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
+use ibis_sql::{Dialect, SqlClient, Target, compile};
 use mysql::consts::ColumnType;
 use mysql::prelude::Queryable;
 use mysql::{Conn, Opts};
@@ -37,7 +37,9 @@ use dialect::quote_str;
 const INSERT_BYTES: usize = 1 << 20;
 
 pub struct MySql {
-    conn: Mutex<Conn>,
+    conn: Arc<Mutex<Conn>>,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: MySqlDialect,
 }
 
@@ -150,7 +152,7 @@ impl MySql {
         ] {
             conn.query_drop(setup).map_err(|e| exec_err(setup, e))?;
         }
-        Ok(MySql { conn: Mutex::new(conn), dialect: MySqlDialect })
+        Ok(MySql { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: MySqlDialect })
     }
 
     /// Run one statement that returns no rows.
@@ -160,6 +162,11 @@ impl MySql {
 
     /// The columns of a table `information_schema` does not list: a
     /// temporary one. `SHOW COLUMNS` gives name, type, whether NULL fits, ...
+    /// The database this connection's tables are in, as SQL.
+    fn database_sql(&self) -> String {
+        self.namespace.database.as_deref().map_or("DATABASE()".to_string(), quote_str)
+    }
+
     fn shown_columns(&self, name: &str) -> Result<Table> {
         let text = |v: &Value| match v {
             Value::String(s) => Some(s.clone()),
@@ -167,7 +174,7 @@ impl MySql {
             _ => None,
         };
         let rows = self
-            .raw_sql(&format!("SHOW COLUMNS FROM {}", self.dialect.quote_ident(name)))
+            .raw_sql(&format!("SHOW COLUMNS FROM {}", self.ident(name)?))
             .map_err(|e| Error::Other(format!("mysql: no table {name:?}: {e}")))?;
         let fields = rows
             .iter()
@@ -185,7 +192,7 @@ impl MySql {
                 _ => Err(Error::Other(format!("mysql: unexpected SHOW COLUMNS row {r:?}"))),
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     /// Run a query, returning rows typed by what MySQL says each column is.
@@ -211,9 +218,17 @@ impl SqlClient for MySql {
         self.execute_statement(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(MySql { conn: self.conn.clone(), namespace, dialect: MySqlDialect }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
         let _ = schema;
-        let head = format!("INSERT INTO {} VALUES ", self.dialect.quote_ident(name));
+        let head = format!("INSERT INTO {} VALUES ", to.sql(&self.dialect)?);
         let mut stmt = String::new();
         for b in data {
             for row in batch_to_rows(b)? {
@@ -260,7 +275,8 @@ impl Backend for MySql {
         let rows = self.raw_sql(&format!(
             "SELECT column_name, data_type, column_type, numeric_precision, numeric_scale, is_nullable \
              FROM information_schema.columns \
-             WHERE table_schema = DATABASE() AND table_name = {} ORDER BY ordinal_position",
+             WHERE table_schema = {} AND table_name = {} ORDER BY ordinal_position",
+            self.database_sql(),
             quote_str(name)
         ))?;
         if rows.is_empty() {
@@ -281,13 +297,14 @@ impl Backend for MySql {
                 other => Err(Error::Other(format!("mysql: unexpected information_schema.columns row {other:?}"))),
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
-        let rows = self.raw_sql(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name",
-        )?;
+        let rows = self.raw_sql(&format!(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = {} ORDER BY table_name",
+            self.database_sql()
+        ))?;
         Ok(rows
             .into_iter()
             .filter_map(|r| match r.into_iter().next() {

@@ -10,7 +10,7 @@ pub mod json;
 mod nested;
 
 pub use compiler::{ExprCompiler, compile, create_table_sql, interval_unit_name, quote_str, sql_query};
-pub use ddl::SqlClient;
+pub use ddl::{SqlClient, Target, qualified};
 pub use dialect::{
     Dialect, GenericDialect, TableSample, Unnest, default_type_name, strftime_to_date_format, strftime_to_java_format,
 };
@@ -488,10 +488,35 @@ mod tests {
     fn create_table_says_what_is_temporary_and_what_is_not_null() {
         let mut schema = Schema::of(&[("a", DataType::Int64), ("s", DataType::String)]);
         schema.fields[0].nullable = false;
-        let ddl = |temp| ddl::create_table_statement(&GenericDialect, "t", &schema, temp).unwrap();
+        let here = Target { namespace: ibis_core::Namespace::CURRENT, name: "t" };
+        let ddl = |temp| ddl::create_table_statement(&GenericDialect, &here, &schema, temp).unwrap();
         assert_eq!(ddl(false), r#"CREATE TABLE "t" ("a" BIGINT NOT NULL, "s" VARCHAR)"#);
         assert_eq!(ddl(true), r#"CREATE TEMPORARY TABLE "t" ("a" BIGINT NOT NULL, "s" VARCHAR)"#);
         assert_eq!(create_table_sql(&GenericDialect, "t", &schema).unwrap(), ddl(false));
+    }
+
+    #[test]
+    fn a_table_of_another_database_is_named_with_it() {
+        use ibis_core::Namespace;
+        let schema = Schema::of(&[("a", DataType::Int64)]);
+        let other = Namespace { catalog: None, database: Some("other".into()) };
+        let far = Namespace { catalog: Some("cat".into()), database: Some("other".into()) };
+        let here = Table::named("t", schema.clone());
+        let there = Table::named_in(&other, "u", schema.clone());
+        let joined = here.join(&there, ["a"], JoinKind::Inner).unwrap();
+        let sql = sql(&joined);
+        assert!(sql.contains(r#"FROM "t" AS t0 INNER JOIN "other"."u" AS t1"#), "{sql}");
+        assert_eq!(qualified(&GenericDialect, &far, "u").unwrap(), r#""cat"."other"."u""#);
+        // a catalog by itself has databases, not tables
+        let nowhere = Namespace { catalog: Some("cat".into()), database: None };
+        assert!(qualified(&GenericDialect, &nowhere, "u").is_err());
+        // a temporary table is the connection's
+        let to = Target { namespace: &other, name: "u" };
+        assert_eq!(
+            ddl::create_table_statement(&GenericDialect, &to, &schema, false).unwrap(),
+            r#"CREATE TABLE "other"."u" ("a" BIGINT)"#
+        );
+        assert!(ddl::create_table_statement(&GenericDialect, &to, &schema, true).is_err());
     }
 
     #[test]

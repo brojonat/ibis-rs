@@ -20,14 +20,14 @@ mod nested;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
-use ibis_core::{Backend, DataType, Error, Field, Result, Schema, Table, Value};
+use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
 use ibis_hiveserver2::{Connection, Options, ResultSet, Values};
 use ibis_sql::json::{parse_json, value_to_json};
-use ibis_sql::{Dialect, SqlClient, compile};
+use ibis_sql::{Dialect, SqlClient, Target, compile};
 
 pub use dialect::SparkDialect;
 use dialect::quote_str;
@@ -36,7 +36,9 @@ use dialect::quote_str;
 const INSERT_BYTES: usize = 1 << 20;
 
 pub struct Spark {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+    /// Where this connection's tables are: see `Backend::database`.
+    namespace: Namespace,
     dialect: SparkDialect,
 }
 
@@ -202,11 +204,17 @@ impl Spark {
             options.user = "anonymous".into();
         }
         let conn = Connection::open(&options).map_err(|e| Error::Other(format!("spark: {url}: {e}")))?;
-        let spark = Spark { conn: Mutex::new(conn), dialect: SparkDialect };
+        let spark = Spark { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: SparkDialect };
         spark.execute_statement("SET spark.sql.session.timeZone=UTC")?;
         // merging maps: the right one's value for a key both have, as in Ibis
         spark.execute_statement("SET spark.sql.mapKeyDedupPolicy=LAST_WIN")?;
         Ok(spark)
+    }
+
+    /// ` IN database` for the database this connection's tables are in, when it is not the current one.
+    fn in_database(&self) -> String {
+        let parts: Vec<String> = self.namespace.parts().map(|part| self.dialect.quote_ident(part)).collect();
+        if parts.is_empty() { String::new() } else { format!(" IN {}", parts.join(".")) }
     }
 
     fn run(&self, sql: &str) -> Result<ResultSet> {
@@ -233,8 +241,16 @@ impl SqlClient for Spark {
         self.execute_statement(sql)
     }
 
-    fn load(&self, name: &str, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        for statement in insert_statements(&self.dialect, &self.dialect.quote_ident(name), schema, data)? {
+    fn namespace(&self) -> &Namespace {
+        &self.namespace
+    }
+
+    fn scoped(&self, namespace: Namespace) -> Result<Box<dyn Backend>> {
+        Ok(Box::new(Spark { conn: self.conn.clone(), namespace, dialect: SparkDialect }))
+    }
+
+    fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
+        for statement in insert_statements(&self.dialect, &to.sql(&self.dialect)?, schema, data)? {
             self.execute_statement(&statement)?;
         }
         Ok(())
@@ -287,7 +303,7 @@ impl Backend for Spark {
     }
 
     fn table(&self, name: &str) -> Result<Table> {
-        let q = self.dialect.quote_ident(name);
+        let q = self.ident(name)?;
         // name, type, comment; after the columns, a partitioned table lists them again under "# ..." headings
         let described = self
             .raw_sql(&format!("DESCRIBE TABLE {q}"))
@@ -301,13 +317,13 @@ impl Backend for Spark {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        Ok(Table::named(name, Schema::new(fields)))
+        Ok(Table::named_in(&self.namespace, name, Schema::new(fields)))
     }
 
     fn list_tables(&self) -> Result<Vec<String>> {
         // namespace, tableName, isTemporary
         let mut names: Vec<String> = self
-            .raw_sql("SHOW TABLES")?
+            .raw_sql(&format!("SHOW TABLES{}", self.in_database()))?
             .into_iter()
             .filter_map(|r| match r.into_iter().nth(1) {
                 Some(Value::String(s)) => Some(s),

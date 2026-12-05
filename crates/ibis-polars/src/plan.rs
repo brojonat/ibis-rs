@@ -118,7 +118,7 @@ impl Planner<'_> {
 
     pub(crate) fn rel(&self, rel: &Rel) -> Result<pl::LazyFrame> {
         Ok(match &rel.op {
-            RelOp::Table { name } => self.be.frame(name)?,
+            RelOp::Table { name, .. } => self.be.frame(name)?,
             RelOp::InMemory { data, .. } => pl::IntoLazy::lazy(crate::frame(&rel.schema, data)?),
             RelOp::View { input } | RelOp::Alias { input, .. } => self.rel(input)?,
             RelOp::Sql { query, views } => self.be.sql_frame(query, views)?,
