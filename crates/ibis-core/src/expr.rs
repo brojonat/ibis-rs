@@ -834,6 +834,18 @@ pub fn row_number() -> Expr {
     Expr::Analytic(Analytic::RowNumber, vec![])
 }
 
+/// 0-based rank of a row by the order of its window, rows that tie
+/// sharing one and leaving a gap after it (Ibis `ibis.rank()`); use with
+/// `.over(...)`.
+pub fn rank() -> Expr {
+    Expr::Analytic(Analytic::Rank, vec![])
+}
+
+/// [`rank`] without the gaps (Ibis `ibis.dense_rank()`).
+pub fn dense_rank() -> Expr {
+    Expr::Analytic(Analytic::DenseRank, vec![])
+}
+
 pub fn coalesce(args: impl IntoIterator<Item = Expr>) -> Expr {
     Expr::Func(Func::Coalesce, args.into_iter().collect())
 }

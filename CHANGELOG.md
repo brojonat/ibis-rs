@@ -136,6 +136,11 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `insert` and `insert_from` with only some of a table's columns, by name: those are filled and the others get their defaults (`INSERT INTO t (b) ...`, `COPY t (b)`, a DuckDB appender with columns). `ibis_sql::Target::partial` tells a loader to name the columns; `Target::new` and `Target::into_sql`.
 - ibis-polars: `memtable(frame)` (a Polars `DataFrame` or `LazyFrame` as a table in memory, for a query on any backend), `to_arrow(frame)` (its rows as Arrow record batches), and `ibis_polars::polars`, the Polars the crate is built with.
 - Conformance: `test_insert_into_table_missing_columns`, the four Polars-frame ids of `test_create_table_in_memory` and the two of `test_memtable_construct_from_polars`.
+- Conformance: Ibis's TPC-DS queries, the 90 of 99 that Ibis has written (the other nine need `ROLLUP`), on DuckDB at scale factor 0.45: `crates/ibis-conformance/src/tpcds/`, ids `tpcds::test_NN`. Each result is compared, in order, with what Python Ibis returns for the same query (`conformance/gen_tpcds.py`, goldens in `conformance/golden/tpcds/`). `bench/tpcds_data.py` generates the data with DuckDB's `dsdgen`; `mise run setup` runs it, and `mise run goldens-tpcds` regenerates the goldens.
+- `GroupedTable::having(conditions)` (Ibis `group_by(...).having(...)`): the groups for which every condition, a reduction over the group, holds.
+- `Table::cross_join(right)`: every row with every row.
+- `rank()` and `dense_rank()` as functions (Ibis `ibis.rank()`), for `.over(window)` with the window's own order; in the prelude.
+- `Table::collisions()` and `Table::check_collisions()`: the names more than one column of a chain of joins would have.
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -197,6 +202,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - **Breaking:** `RelOp::Table` has a `namespace` field beside `name`.
 - **Breaking for backend implementations:** `SqlClient::load` and `SqlClient::after_create` take a `&Target` (name and namespace) where they took the name, and `after_create` returns a `Result`; `ibis_sql::ddl::create_table_statement` takes a `&Target` too. In-memory tables are staged in the connection's current database whatever `namespace()` the client has.
 - The eight SQL backends keep their connection behind an `Arc`, which `Backend::database` and `Backend::catalog` share.
+- A chain of joins whose third table (or a later one) has a column the earlier ones have too is no longer an error when it is built (`duplicate column name "x_right"`). As in Ibis, it may be joined further and columns selected from it by table; compiling or running a query whose result still has such a column is the error (`name collisions`). Until it is selected, the column is carried under a name ending in `__ibis_collision_N`.
+- An inner join on `l.k = r.k` gives `k` once, and `right.col("k")` now resolves to it; before, it was `column belongs to a table that isn't part of this query`.
+- A table joined to a relation that already holds its columns is still given a new identity, and now a column bound to it on the right of a comparison in the join's condition means the new one (`grouped.join(&t, [col("a").ne(t.col("b"))])`), as in Ibis. Before, it resolved to the left side's copy, and the condition compared a column with itself.
+- A float converted to a decimal column of a result is rounded as Python does it: the shortest decimal that reads back as the float, a half going to the even digit (`62.785` is `62.78`, `5.095` is `5.10`). Before, the float was multiplied by a power of ten and rounded half up, which differed from Python Ibis at such halves.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

@@ -18,6 +18,7 @@ use crate::dialect::Dialect;
 /// Compile a table expression to a SQL query string.
 pub fn compile(d: &dyn Dialect, t: &Table) -> Result<String> {
     let c = RelCompiler { d, aliases: Cell::new(0), scopes: RefCell::new(vec![]) };
+    t.check_collisions()?;
     // SQL with nothing built on it is run as it was written
     if let RelOp::Sql { query, views } = &t.rel().op {
         return c.sql_query(query, views);

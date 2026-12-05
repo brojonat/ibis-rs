@@ -14,26 +14,26 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,559 of 1,668
+test, whether it is ported, and how each backend does on it: 1,649 of 1,667
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
 Status: pre-alpha. Nine backends, 1,562 ported Ibis tests (1,223 expression
 cases with a result from Python Ibis, 339 tests that are procedures: the
 connection API, tables held in memory, results as Arrow, files read and
 written, SQL as text, reductions and windows whose answer is the engine's to
-choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes, intervals, samples, databases and catalogs) and Ibis's 22 TPC-H queries:
+choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes, intervals, samples, databases and catalogs), Ibis's 22 TPC-H queries, and on DuckDB the 90 TPC-DS queries Ibis has written:
 
-| backend | Ibis tests (1,562) | TPC-H (22) |
-|---|---|---|
-| DuckDB | 1,541 (21 expected failures: as in Ibis no sample correlation, no URL functions, no decimal of more than 38 digits and no statement that creates a catalog (three tests, which no backend here passes); NaN is not NULL, and an interval's type is an integer; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 |
-| Polars (default) | 1,462 (100 expected failures, no databases or catalogs, no statement in SQL to declare a column's default with, no SHA-256 and no frame bounded by a length of time, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no row id, no decimal of more than 38 digits, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 |
-| Trino | 1,510 (52 expected failures: no creating a catalog, no positional join, no seed for a sample, no row id, no decimal of more than 38 digits, an interval's type is an integer, no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 |
-| Postgres | 1,501 (61 expected failures: the two shared ones, no creating a catalog, no positional join, no row id, an interval's type is an integer, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 |
-| Spark SQL | 1,483 (79 expected failures: the two shared ones, no creating a catalog, no positional join, no time of day (the Thrift server refuses the type), no seed for a sample, no row id, no decimal of more than 38 digits, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 |
-| ClickHouse | 1,425 (137 expected failures: the two shared ones, no catalogs, no positional join, no frame bounded by a length of time, no time of day, no seed for a sample, no row id, an interval's type is an integer, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 |
-| SQLite | 1,108 (454 expected failures: the two shared ones, no catalogs, no creating a database or reaching the tables of an attached one, no positional join, no SHA-256, no frame bounded by a length of time, no seed for a sample, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 |
-| Impala | 1,065 (497 expected failures: the two shared ones, no catalogs, no column default on a Parquet table (as in Ibis), no positional join, no frame bounded by a length of time, bytes that are not text are garbled in a result, no time of day, no seed for a sample, no row id, no decimal of more than 38 digits, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 |
-| MySQL | 1,050 (512 expected failures: the two shared ones, no catalogs, no positional join, a frame bounded by a length of time takes one sort key, no seed for a sample, no row id, no decimal of more than 38 digits, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 |
+| backend | Ibis tests (1,562) | TPC-H (22) | TPC-DS (90) |
+|---|---|---|---|
+| DuckDB | 1,541 (21 expected failures: as in Ibis no sample correlation, no URL functions, no decimal of more than 38 digits and no statement that creates a catalog (three tests, which no backend here passes); NaN is not NULL, and an interval's type is an integer; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 | 90 |
+| Polars (default) | 1,462 (100 expected failures, no databases or catalogs, no statement in SQL to declare a column's default with, no SHA-256 and no frame bounded by a length of time, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no row id, no decimal of more than 38 digits, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 | not run |
+| Trino | 1,510 (52 expected failures: no creating a catalog, no positional join, no seed for a sample, no row id, no decimal of more than 38 digits, an interval's type is an integer, no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 | not run |
+| Postgres | 1,501 (61 expected failures: the two shared ones, no creating a catalog, no positional join, no row id, an interval's type is an integer, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 | not run |
+| Spark SQL | 1,483 (79 expected failures: the two shared ones, no creating a catalog, no positional join, no time of day (the Thrift server refuses the type), no seed for a sample, no row id, no decimal of more than 38 digits, no JSON document as a map or an array (as in Ibis), a timestamp cannot be tried as a number, no loading of a column of the null type, no temporary tables, `MERGE` or `NOT NULL` columns, a union of 129 queries is more than the test server's memory plans, and as in Ibis no `mode` of a column or an array, no kurtosis or bitwise reductions, no median or quantile of strings or dates, no reduction that reads its rows in an order, no `collect` that keeps NULLs) | 22 | not run |
+| ClickHouse | 1,425 (137 expected failures: the two shared ones, no catalogs, no positional join, no frame bounded by a length of time, no time of day, no seed for a sample, no row id, an interval's type is an integer, and as in Ibis no JSON, no `userinfo` of a URL and a `host` thrown by a password, two `random()` or `uuid()` calls in one select are computed once, a timestamp tried as a number is its seconds, no column of the null type, a regular expression to split by is one for the whole column, an array, struct or map cannot be NULL there, `x IN (NULL)` is false, no `MERGE`, no `mode` or kurtosis, no median or quantile of strings or decimals, no population correlation, no reduction that reads its rows in an order, no `first`, `last` or `collect` that keeps NULLs; and no temporary tables over HTTP) | 22 | not run |
+| SQLite | 1,108 (454 expected failures: the two shared ones, no catalogs, no creating a database or reaching the tables of an attached one, no positional join, no SHA-256, no frame bounded by a length of time, no seed for a sample, no JSON document as a map or an array (as in Ibis), a value drawn at random in one select is drawn again by the next (as in Ibis), a semi join on the most frequent values takes minutes and is not asked (Ibis skips it too), no `try_cast` or `hexdigest`, no arrays, structs or maps (so no `split`), no NaN, no `MERGE`, no median, quantile (so no `describe` of numbers), kurtosis, covariance or correlation, no ordered `group_concat`, no count of distinct rows, no interval of microseconds) | 22 | not run |
+| Impala | 1,065 (497 expected failures: the two shared ones, no catalogs, no column default on a Parquet table (as in Ibis), no positional join, no frame bounded by a length of time, bytes that are not text are garbled in a result, no time of day, no seed for a sample, no row id, no decimal of more than 38 digits, and as in Ibis no JSON, `rand()` is one number per query and `uuid()` a new one per mention, a timestamp tried as a number is its seconds, no column of the null type, no window frame over a range of values, no array, struct or map support (so no `split`), no `NTH_VALUE`, `IN (subquery)` only in `WHERE`, no temporary tables, `MERGE` or `NOT NULL`, and of `mode`, the medians and quantiles, kurtosis, the bitwise reductions, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance and correlation only the approximate median; `group_concat` neither ordered nor over a window) | 22 | not run |
+| MySQL | 1,050 (512 expected failures: the two shared ones, no catalogs, no positional join, a frame bounded by a length of time takes one sort key, no seed for a sample, no row id, no decimal of more than 38 digits, no URL functions, no JSON document as a map or an array (as in Ibis), UUIDs are version 1 (so the tests of random ones are not asked), a value drawn at random in one select is drawn again by the next, no `try_cast` or `typeof`, no column of the null type, no window frame over a range of values, no arrays, structs or maps (so no `split`), no `translate` or `levenshtein`, no NaN or infinity, no `MERGE`, no `mode`, median, quantile, kurtosis, `first`/`last` (so no `distinct_on`), `arbitrary`, `argmin`/`argmax`, covariance or correlation; `group_concat` with a literal separator only and not over a window) | 22 | not run |
 
 Output column names and types match Ibis's on all 1,223 expression cases but
 one (Ibis's `decimal` without a precision; an ibis-rs decimal always has one).
@@ -183,6 +183,33 @@ either connection.
   So is `rename_table`.
 - An in-memory table read by a query is staged in the connection's current
   database, whichever database the query is run from.
+
+### Joins, groups and ranks
+
+```rust
+let sales = orders.inner_join(&customers, [("customer_id", "id")])?;    // keys by name: the left's, the right's
+let late = orders.left_join(&shipments, [orders.col("id").eq(shipments.col("order_id")), shipments.col("days").gt(30)])?;
+let pairs = sizes.cross_join(&colors)?;                                // every row with every row
+let big = orders.group_by(["customer_id"]).having([count().ge(10)]).agg([col("total").sum().name("spent")])?;
+let placed = staff.mutate([(rank().over(WindowSpec::new().partition_by(["dept"]).order_by([desc("salary")])) + 1).name("place")])?;
+```
+
+- A column both tables have is the right's as `name_right`. An inner join
+  on `l.k = r.k` gives `k` once; `right.col("k")` still reads it.
+- When a third table has the column too, `name_right` is taken, and the
+  column has no name. As in Ibis, the chain may be joined further and
+  columns chosen from it by table (`joined.select([a.col("x"),
+  c.col("x").name("cx")])`); `Table::collisions` lists such names, and a
+  backend refuses to run a query whose result still has them.
+- A table joined to something that already holds its columns (`facts.join(&dates)`
+  twice, or a table joined to an aggregate of itself) is given a new
+  identity, and a column bound to it on the right of a comparison is the
+  new one's: `left.join(&t, [col("a").ne(t.col("b"))])`. Use `t.view()`
+  to name the two apart everywhere else.
+- `having` conditions are reductions over a group, computed with the
+  metrics and filtered on.
+- `rank()` and `dense_rank()` are functions of the window's order, and
+  count from 0, as in Ibis.
 
 ### Tables in memory
 
@@ -530,11 +557,11 @@ A backend whose container is not running is skipped with a note on stderr, so
 | `crates/ibis-hiveserver2` | HiveServer2 client (Thrift binary protocol written by hand, no dependencies): what Spark and Impala are reached over |
 | `crates/ibis-spark` | Spark SQL backend, over the Spark Thrift server (not the cluster master, not Spark Connect) |
 | `crates/ibis-impala` | Impala backend (no `FILTER`, `INTERSECT ALL` or `NTH_VALUE`; `OFFSET` needs an `ORDER BY`) |
-| `crates/ibis-conformance` | Rust side of the suite: `src/cases/<module>.rs`, `src/tpch.rs`, the runner, `tpch-bench` |
-| `conformance/` | Python side: `cases/test_<module>.py` (the Ibis expressions), `gen_goldens.py`, `check_ids.py`, `memtables.json`, `golden/` (parquet + `index.json`), `site.py` and `not_applicable.json` (the parity site) |
+| `crates/ibis-conformance` | Rust side of the suite: `src/cases/<module>.rs`, `src/tpch.rs`, `src/tpcds/` (Ibis's TPC-DS queries), the runner, `tpch-bench` |
+| `conformance/` | Python side: `cases/test_<module>.py` (the Ibis expressions), `gen_goldens.py`, `gen_tpcds.py` (the results of Ibis's TPC-DS queries), `check_ids.py`, `memtables.json`, `golden/` (parquet + `index.json`), `site.py` and `not_applicable.json` (the parity site) |
 | `compose.yaml`, `docker/` | one container per server backend (four for Impala: metastore, statestore, catalog, daemon) |
 | `.github/workflows/ci.yml` | lint, unit tests, one conformance run on every backend (DuckDB linked prebuilt) that gates the build and feeds the parity site, published to GitHub Pages from `main` |
-| `bench/` | TPC-H data generation, the Python Ibis baseline, the report script |
+| `bench/` | TPC-H and TPC-DS data generation, the Python Ibis baseline, the report script |
 | `scripts/` | `download-data.sh` (Ibis testing data) |
 | `spikes/unparser` | spike: DataFusion's Unparser as a multi-backend compiler ([findings](spikes/unparser/FINDINGS.md)) |
 
@@ -544,15 +571,16 @@ A backend whose container is not running is skipped with a note on stderr, so
 
 | task | does |
 |---|---|
-| `mise run setup` | start the Postgres container, download Ibis testing data, generate TPC-H sf=0.01 (DuckDB, SQLite, Postgres; MySQL, ClickHouse, Trino, Spark and Impala load it on first use) |
+| `mise run setup` | start the Postgres container, download Ibis testing data, generate TPC-H sf=0.01 (DuckDB, SQLite, Postgres; MySQL, ClickHouse, Trino, Spark and Impala load it on first use) and TPC-DS sf=0.45 (DuckDB; about 150 MB) |
 | `mise run up [service...]` / `down` | start backend containers and wait until healthy (all of them if none is named) / stop them and delete their data |
 | `mise run build` | `cargo build --workspace` |
-| `mise run test` | unit tests + conformance + TPC-H on every backend that is up, under a 12 GB memory cap |
+| `mise run test` | unit tests + conformance + TPC-H on every backend that is up (and TPC-DS on DuckDB), under a 12 GB memory cap |
 | `mise run unit` | unit tests and doctests only; no containers needed |
 | `mise run lint` | `cargo fmt --check` + `cargo clippy -D warnings` |
 | `mise run conformance` | run the runner: JSONL to `logs/conformance.jsonl`, matrix to stderr and `logs/conformance.txt` |
 | `mise run site` | run conformance, then build the parity site into `site/` (open `site/index.html`) |
 | `mise run goldens` | regenerate `conformance/golden/` with Python Ibis |
+| `mise run goldens-tpcds` | regenerate `conformance/golden/tpcds/` by running Ibis's own TPC-DS queries on Python Ibis |
 | `mise run check-ids` | check every case id is a real Ibis pytest id |
 | `mise run bench` | TPC-H: Python Ibis vs ibis-rs, report in `logs/bench.md` (about 10 minutes) |
 | `mise run dev` | rerun conformance on every file change, tee to `logs/dev.log` |
@@ -601,6 +629,11 @@ How a case is checked:
 - TPC-H goldens are per backend, from Python Ibis on the same engine and data.
   Polars, MySQL, ClickHouse, Trino, Spark and Impala share DuckDB's: they
   load the same parquet files.
+- TPC-DS runs on DuckDB only, at the scale factor Ibis's suite uses (0.45):
+  90 of the 99 queries, compared row for row and in order with what Python
+  Ibis returns for the same query. The other nine need `ROLLUP`, and are not
+  written in Ibis either (its tests of them are expected failures). Ibis also
+  runs TPC-DS on ClickHouse and Trino; ibis-rs does not yet.
 - A backend listed in `EXPERIMENTAL` (none today) is run and reported, but its
   failures do not fail the run and `cargo test` leaves it out. That is how a
   new backend lands before it passes everything.

@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,562 Ibis tests (1,223 expression cases, 339 procedures) + 22 TPC-H queries. DuckDB 1,541, Trino 1,510, Postgres 1,501, Spark 1,483, Polars 1,462, ClickHouse 1,425, SQLite 1,108, Impala 1,065, MySQL 1,050; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,559 of 1,668 applicable test ids (93%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,562 Ibis tests (1,223 expression cases, 339 procedures) + 22 TPC-H queries + 90 TPC-DS queries on DuckDB. DuckDB 1,541, Trino 1,510, Postgres 1,501, Spark 1,483, Polars 1,462, ClickHouse 1,425, SQLite 1,108, Impala 1,065, MySQL 1,050; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,649 of 1,667 applicable test ids (98.9%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -159,7 +159,13 @@ Coverage of the Ibis suite: 1,559 of 1,668 applicable test ids (93%); per module
   - [ ] `con.sql(query, schema)` on the `Backend` trait for an explicit schema (today: `Table::sql(query, schema)` directly)
 - [x] test_join: all 85 applicable ids. `JoinKind::Positional` (`test_positional_join`) is DuckDB's `POSITIONAL JOIN` and a horizontal concatenation on Polars; Ibis has it on those two only
 - [x] test_column: `test_rowid` (`rowid()`, DuckDB and SQLite, as in Ibis). It reads the `rowid` of the table in the `FROM`, so over a query (a filter that became a subquery) the engine reports an unknown column
-- [ ] TPC-DS (100 ids): Ibis's queries, like TPC-H
+- [x] TPC-DS: the 90 queries Ibis has written, on DuckDB at sf=0.45, each compared in order with Python Ibis's result (`crates/ibis-conformance/src/tpcds/`, `conformance/gen_tpcds.py`, `bench/tpcds_data.py`)
+  - [ ] The nine Ibis has not written (5, 14, 18, 22, 67, 70, 77, 80, 86): they need `ROLLUP` (`GROUP BY ROLLUP (a, b)`), which neither Ibis nor ibis-rs has. Their expected results would have to come from the raw SQL Ibis ships (`ibis/backends/tests/tpc/queries/duckdb/ds/NN.sql`), which is what Ibis's own tests compare with
+  - [ ] TPC-DS on ClickHouse and Trino (Ibis runs it there, with fifteen or so queries marked as failing), then Polars and the rest: the data has to be loaded (store_sales is 1.3 million rows at sf=0.45, too many for a loader that writes INSERT statements)
+  - [ ] A constant among the metrics of `agg` (`agg(total=..., kind=lit("s"))`): Ibis takes it; here it is a `mutate` after the `agg` (queries 4, 11, 36)
+  - [ ] `relocate(before=)` and `rename` on `Table`; `Expr::coalesce(other)`; selectors (`s.startswith`, `s.across`): the ports write the columns out
+  - [ ] `cross_join` on Polars (it is an inner join on `TRUE` in the IR; the Polars planner takes equalities)
+  - [ ] A common table expression for a relation read several times: query 4 writes its three-way union out six times
 - [ ] `GroupedTable.order_by().mutate()`
 - [ ] Timestamp scale in `DataType` (the schema check normalizes `timestamp(6)` away today)
 - [ ] SQLite `least`/`greatest`: scalar MIN/MAX return NULL if any argument is NULL; Ibis skips NULLs
@@ -168,7 +174,14 @@ Coverage of the Ibis suite: 1,559 of 1,668 applicable test ids (93%); per module
 - [ ] Review `conformance/not_applicable.json`: the module-level calls (307 ids) were made without reading every test
 
 ## Next: backends
+
 One compose service + one crate each; start in `EXPERIMENTAL` (README: "Adding things").
+- [ ] Assess which backend should be the default of `ibis-rs`: Polars (today) or DuckDB. What to weigh, with numbers where there are any:
+  - parity: DuckDB passes 1,541 of the 1,562 ported Ibis tests and all 90 TPC-DS queries; Polars 1,462, with no databases, no `random()`/`uuid()`, no range frames, no SQL text for an expression, and it does not run TPC-DS yet. Ibis's own default is DuckDB
+  - build: bundled DuckDB compiles from source (10+ minutes, a C++ toolchain); `duckdb-linked` builds in seconds but needs `libduckdb` at run time; Polars is Rust only (about 5 minutes)
+  - what a default is for: `connect("polars://")` with nothing installed, against the project's own line of "SQLite locally, Postgres later" (is the right default the one with the fewest surprises, or the one that builds everywhere?)
+  - binary size, memory, and speed on TPC-H and TPC-DS for both (`mise run bench` covers DuckDB, SQLite and Postgres today; Polars is not in it)
+  - what changing it breaks: the default feature set is part of the published `ibis-rs` 0.1 line
 - [x] Published 2026-11-16: ibis-sql 0.1.2, ibis-duckdb 0.1.1, ibis-mysql 0.1.0, ibis-trino 0.1.0, ibis-rs 0.1.3 (the `mysql`, `trino` and `duckdb-linked` features)
 - [ ] MySQL: TLS (the `mysql` crate is built without it), `caching_sha2_password` over plain TCP is untested (the test server has an empty root password)
 - [ ] Trino: a load path that is not SQL text (`create_table` sends rows inside INSERT statements); the test server's memory catalog loses its tables on restart

@@ -196,14 +196,13 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
         DataType::Float64 => build!(Float64Builder, as_f64),
         // more digits than 128 bits hold; the value still travels as a float
         DataType::Decimal { precision, scale } if *precision > 38 => {
-            let mul = 10f64.powi(*scale as i32);
-            let a =
-                build!(Decimal256Builder, |v| as_f64(v).and_then(|f| arrow_buffer::i256::from_f64((f * mul).round())));
+            let digits = |v: &Value| as_f64(v).and_then(|f| scaled_digits(f, *scale as i32));
+            let a = build!(Decimal256Builder, |v| digits(v).and_then(|d| arrow_buffer::i256::from_string(&d)));
             Arc::new(a.as_primitive::<Decimal256Type>().clone().with_precision_and_scale(*precision, *scale)?)
         }
         DataType::Decimal { precision, scale } => {
-            let mul = 10f64.powi(*scale as i32);
-            let a = build!(Decimal128Builder, |v| as_f64(v).map(|f| (f * mul).round() as i128));
+            let digits = |v: &Value| as_f64(v).and_then(|f| scaled_digits(f, *scale as i32));
+            let a = build!(Decimal128Builder, |v| digits(v).and_then(|d| d.parse::<i128>().ok()));
             Arc::new(a.as_primitive::<Decimal128Type>().clone().with_precision_and_scale(*precision, *scale)?)
         }
         DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet | DataType::Json => {
@@ -329,6 +328,41 @@ pub fn rows_to_batch(schema: &Schema, rows: &[Vec<Value>]) -> Result<RecordBatch
         .collect::<Result<Vec<_>>>()?;
     let opts = RecordBatchOptions::new().with_row_count(Some(rows.len()));
     Ok(RecordBatch::try_new_with_options(Arc::new(schema.to_arrow()), cols, &opts)?)
+}
+
+/// The digits of `f` as a decimal of `scale` places holds it: the shortest
+/// decimal that reads back as `f`, rounded to the scale with a half going
+/// to the even digit. That is what Python does with a float (`Decimal` of
+/// its `repr`, quantized), and so what a result of Ibis's holds. Multiplying
+/// by a power of ten and rounding the float gives another digit at a half:
+/// the float nearest 62.785 times 100 is not 6278.5. None for NaN and the
+/// infinities.
+fn scaled_digits(f: f64, scale: i32) -> Option<String> {
+    if !f.is_finite() {
+        return None;
+    }
+    let places = scale.max(0) as usize;
+    let text = f.abs().to_string();
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let kept = fraction.bytes().chain(std::iter::repeat(b'0')).take(places);
+    let mut digits: Vec<u8> = whole.bytes().chain(kept).collect();
+    let rest = fraction.as_bytes().get(places..).unwrap_or(&[]);
+    let up = match rest.split_first() {
+        Some((b'5', after)) => after.iter().any(|d| *d != b'0') || digits.last().is_some_and(|d| d % 2 == 1),
+        Some((first, _)) => *first > b'5',
+        None => false,
+    };
+    if up {
+        let carried = digits.iter().rposition(|d| *d != b'9');
+        let from = carried.map_or(0, |i| i + 1);
+        digits[from..].fill(b'0');
+        match carried {
+            Some(i) => digits[i] += 1,
+            None => digits.insert(0, b'1'),
+        }
+    }
+    let sign = if f.is_sign_negative() { "-" } else { "" };
+    Some(format!("{sign}{}", String::from_utf8(digits).ok()?))
 }
 
 /// Read one cell of any supported Arrow array as a `Value`.

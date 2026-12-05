@@ -38,9 +38,9 @@ pub mod prelude {
     pub use crate::backend::{Backend, Cached, CreateOptions};
     pub use crate::datatypes::{DataType, IntervalUnit, Schema};
     pub use crate::expr::{
-        Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, desc, e, greatest, interval,
-        least, lit, lit_as, map, now, null, nunique, param, pi, random, range, row_number, rowid, struct_, time,
-        time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
+        Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, dense_rank, desc, e, greatest,
+        interval, least, lit, lit_as, map, now, null, nunique, param, pi, random, range, rank, row_number, rowid,
+        struct_, time, time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
     };
     pub use crate::table::{AsOf, How, JoinKind, Keep, Sampling, Table, memtable};
     pub use crate::value::Value;
@@ -171,6 +171,19 @@ mod tests {
         let batch = rows_to_batch(&schema, &rows).unwrap();
         assert_eq!(Schema::from_arrow(&batch.schema()).unwrap(), schema);
         assert_eq!(batch_to_rows(&batch).unwrap(), rows);
+    }
+
+    #[test]
+    fn a_float_becomes_a_decimal_as_python_rounds_it() {
+        use arrow_array::cast::AsArray;
+        use arrow_array::types::Decimal128Type;
+        let schema = Schema::of(&[("d", DataType::Decimal { precision: 9, scale: 2 })]);
+        let floats = [62.785, 5.095, 0.125, 9.995, -1.005, 2.5, 40.0, -0.004];
+        let rows: Vec<Vec<Value>> = floats.iter().map(|f| vec![Value::Float(*f)]).collect();
+        let batch = crate::convert::rows_to_batch(&schema, &rows).unwrap();
+        let got = batch.column(0).as_primitive::<Decimal128Type>().values().to_vec();
+        // the shortest digits that read back as the float, a half going to the even digit
+        assert_eq!(got, [6278, 510, 12, 1000, -100, 250, 4000, 0]);
     }
 
     #[test]

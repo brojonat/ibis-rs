@@ -45,6 +45,7 @@ IBIS_ROOT = Path(ibis.__file__).resolve().parent.parent
 IBIS_TESTS = "ibis/backends/tests"
 IBIS_URL = f"https://github.com/ibis-project/ibis/blob/{ibis.__version__}"
 TPCH = "tpc/h/test_queries"
+TPCDS = "tpc/ds/test_queries"
 # column order; "schema" is the engine-independent check of output names and types
 BACKENDS = ["polars", "duckdb", "postgres", "sqlite", "mysql", "clickhouse", "trino", "spark", "impala", "schema"]
 PROBLEMS = {"fail", "error", "xpass", "no_golden"}
@@ -189,6 +190,19 @@ def tpch_cases(repo: str, ids: list[str]) -> dict[str, list[dict]]:
     return out
 
 
+def tpcds_cases(repo: str, ids: list[str]) -> dict[str, list[dict]]:
+    src = "crates/ibis-conformance/src/tpcds"
+    files = {p.name: p.read_text().splitlines() for p in sorted((ROOT / src).glob("q*.rs"))}
+    out = {}
+    for case_id in ids:
+        n = case_id.rsplit("_", 1)[1]
+        found = ((name, i + 1) for name, lines in files.items() for i, text in enumerate(lines) if f"fn ds{n}(" in text)
+        name, line = next(found, (None, None))
+        rs = f"{repo}/blob/main/{src}/{name}#L{line}" if name else f"{repo}/tree/main/{src}"
+        out[case_id.removeprefix("tpcds::")] = [{"id": case_id, "python": None, "rust": rs, "results": {}}]
+    return out
+
+
 def build(results_path: Path) -> dict:
     repo = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["repository"]
     not_applicable: dict[str, str] = json.loads((HERE / "not_applicable.json").read_text())
@@ -200,6 +214,7 @@ def build(results_path: Path) -> dict:
 
     mine = ported(repo)
     mine[TPCH] = tpch_cases(repo, sorted(i for i in results if i.startswith("tpch::")))
+    mine[TPCDS] = tpcds_cases(repo, sorted(i for i in results if i.startswith("tpcds::")))
     client_cases(repo, sorted(i for i in results if i.startswith("client::")), mine)
     for by_id in mine.values():
         for group in by_id.values():

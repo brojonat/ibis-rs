@@ -520,6 +520,57 @@ mod tests {
     }
 
     #[test]
+    fn groups_are_kept_by_a_condition_on_them() {
+        let q = t().group_by(["s"]).having([count().gt(1)]).agg([col("a").sum().name("total")]).unwrap();
+        assert_eq!(q.schema().to_string(), "s: string, total: int64");
+        let sql = sql(&q);
+        assert!(sql.contains(r#"(COUNT(*) > 1) AS "ibis_having_0""#), "{sql}");
+        assert!(sql.contains(r#"WHERE t1."ibis_having_0""#), "{sql}");
+    }
+
+    #[test]
+    fn a_chain_of_joins_holds_colliding_names_until_columns_are_chosen() {
+        let (a, b, c) = (t(), t().view(), t().view());
+        let joined = a.join(&b, ["a"], JoinKind::Inner).unwrap().join(&c, [a.col("a").eq(c.col("a"))], JoinKind::Inner);
+        // `s`, `s_right`, and a third `s` that has no name left
+        let joined = joined.unwrap();
+        assert_eq!(joined.collisions(), ["s_right"]);
+        let err = compile(&GenericDialect, &joined).unwrap_err().to_string();
+        assert!(err.contains("name collisions"), "{err}");
+        // by table, each is in reach; `b.a` is the key the inner join gives once
+        let chosen = joined.select([a.col("s"), b.col("a").name("key"), c.col("s").name("third")]).unwrap();
+        assert!(chosen.collisions().is_empty());
+        let sql = sql(&chosen);
+        assert!(sql.starts_with(r#"SELECT t4."s" AS "s", t4."a" AS "key", t4."s_right__ibis_collision_2" AS "third""#));
+        assert!(sql.contains(r#"t1."s" AS "s_right__ibis_collision_2""#), "{sql}");
+    }
+
+    #[test]
+    fn a_table_joined_again_is_the_right_side_of_the_comparison() {
+        // `u` grouped holds a column of `u`: joined to `u` once more, the
+        // column on the right of the comparison is the new `u`'s
+        let u = u();
+        let grouped = u.group_by([col("a").name("first")]).agg([col("b").sum().name("total")]).unwrap();
+        let again = grouped.join(&u, [col("first").ne(u.col("a"))], JoinKind::Inner).unwrap();
+        let sql = sql(&again);
+        assert!(sql.ends_with(r#"AS t0 INNER JOIN "u" AS t1 ON (t0."first" <> t1."a")"#), "{sql}");
+        // every row with every row
+        let cross = sql_of_cross();
+        assert!(cross.contains(r#"FROM "t" AS t0 INNER JOIN "u" AS t1 ON TRUE"#), "{cross}");
+    }
+
+    fn sql_of_cross() -> String {
+        sql(&t().cross_join(&u()).unwrap())
+    }
+
+    #[test]
+    fn rank_is_a_function_of_the_window() {
+        let q = t().mutate([(rank().over(WindowSpec::new().order_by([desc("a")])) + 1).name("place")]).unwrap();
+        let sql = sql(&q);
+        assert!(sql.contains(r#"RANK() OVER (ORDER BY t0."a" DESC NULLS LAST)"#), "{sql}");
+    }
+
+    #[test]
     fn strftime_patterns_translate() {
         assert_eq!(strftime_to_date_format("mysql", "%Y-%m-%d %H:%M:%S").unwrap(), "%Y-%m-%d %H:%i:%S");
         assert_eq!(strftime_to_java_format("spark", "%Y-%m-%d %H:%M:%S.%f").unwrap(), "yyyy-MM-dd HH:mm:ss.SSSSSS");

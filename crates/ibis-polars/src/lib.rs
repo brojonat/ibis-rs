@@ -425,6 +425,7 @@ impl Backend for Polars {
     }
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
+        table.check_collisions()?;
         let rows = self.rows(self.lazy(table)?, table.schema())?;
         Ok(vec![rows_to_batch(table.schema(), &rows)?])
     }

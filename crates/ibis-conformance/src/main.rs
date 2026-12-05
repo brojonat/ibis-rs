@@ -13,8 +13,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use ibis_conformance::{
-    ALL_BACKENDS, EXPERIMENTAL, FixtureData, Paths, SCHEMA, Status, available, python_ibis_agreement, run, run_tpch,
-    targets, unported,
+    ALL_BACKENDS, EXPERIMENTAL, FixtureData, Paths, SCHEMA, Status, available, python_ibis_agreement, run, run_tpcds,
+    run_tpch, targets, unported,
 };
 
 const USAGE: &str = "usage: ibis-conformance [--backend duckdb,sqlite] [ID_SUBSTRING]";
@@ -56,15 +56,18 @@ fn go(names: &[String], strict: bool, filter: &str) -> ibis_core::Result<bool> {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let names = available(&names, strict)?;
     let data = FixtureData::read(&paths)?;
-    // The Ibis cases and TPC-H use different tables (and different databases
-    // on a server), so the two go on at once.
-    let (cases, tpch) = std::thread::scope(|scope| {
+    // The Ibis cases, TPC-H and TPC-DS use different tables (and different
+    // databases on a server), so the three go on at once.
+    let (cases, tpch, tpcds) = std::thread::scope(|scope| {
         let tpch = scope.spawn(|| run_tpch(&paths, &names, filter));
+        let tpcds = scope.spawn(|| run_tpcds(&paths, &names, filter));
         let cases = targets(&data, &names).and_then(|ts| run(&paths, &data, &ts, filter));
-        (cases, tpch.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        let joined = |panic| -> Result<Vec<_>, _> { std::panic::resume_unwind(panic) };
+        (cases, tpch.join().unwrap_or_else(joined), tpcds.join().unwrap_or_else(joined))
     });
     let mut outcomes = cases?;
     outcomes.extend(tpch?);
+    outcomes.extend(tpcds?);
 
     let mut stdout = std::io::stdout().lock();
     for o in &outcomes {

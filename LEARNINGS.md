@@ -1384,3 +1384,44 @@ Other things from the same batch:
   come back in the engine's order: a check on them passed on seven
   backends before it was noticed, by reading it.
 
+## TPC-DS
+
+- Ibis runs its TPC-DS queries at scale factor 0.45 because they are
+  written to find rows there (ten of its tests are marked
+  `result_is_empty=True`). DuckDB's `dsdgen(sf=0.45)` gives data the 90
+  queries behave the same on; it takes eleven seconds and 150 MB.
+- Ibis's own test compares a query with the raw SQL of the benchmark, at a
+  tolerance. Here the golden is Python Ibis's result of the same
+  expression, compared exactly and in order: that held for all 90 with no
+  tolerance and no sorting, once the two points below were dealt with.
+- A chain of joins in Ibis is lazy about names. `a.join(b).join(c)` where
+  all three have a column `x` raises `IntegrityError: Name collisions:
+  {'x_right'}` only when the chain's own columns are asked for (`.columns`,
+  `.filter`, execution); joining further and `.select(a.x, c.x)` work.
+  Queries 4, 11, 47, 57, 64, 72 and 74 depend on it. ibis-rs built the
+  schema at each join and refused the third table.
+- `sales.join(dates, ...)` after an aggregate that carries a column of
+  `dates` under another name: `dates` is on both sides. Ibis reads the
+  right operand of a comparison as the right table's. ibis-rs resolved
+  `dates.col("x")` to the left's copy first, so `bought_city !=
+  customer_address.ca_city` (query 68) compared `bought_city` with itself
+  and matched nothing, silently.
+- `x.mean()` of a decimal is a decimal in Ibis's schema, and the engine
+  returns a double. Python turns the double into a `Decimal` through its
+  `repr` and rounds a half to the even digit: 62.785 is 62.78 and 5.095 is
+  5.10. Multiplying by 100 and rounding gives 62.79, and formatting the
+  float's exact value (`{:.2}`) gives 5.09 (the float nearest 5.095 is
+  below it). Only the digits of the shortest representation, rounded half
+  to even, give both.
+- `uv` resolves a script's dependencies afresh for each distinct list.
+  A script that adds a package to the list of another gets the newest
+  DuckDB, which Ibis 12 does not run on (`'DuckDBPyConnection' object has
+  no attribute 'fetch_arrow_table'`): pin `duckdb==1.4.*`.
+- A string argument is a column name wherever a method takes `impl
+  Into<Expr>`: `col("s_state").eq("TN")` is `s_state = "TN"` the column,
+  and `isin(["a", "b"])` a list of columns. `lit("TN")` every time.
+- A shell heredoc with an unquoted delimiter runs whatever is between
+  backticks in it. A Python script written that way lost three doc
+  comments to "command not found", and would have run a real command had
+  one been named there: quote the delimiter (`<<'EOF'`).
+

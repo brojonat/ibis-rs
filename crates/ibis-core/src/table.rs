@@ -366,12 +366,18 @@ impl Rel {
                     _ => None,
                 }),
             ),
-            RelOp::Join { left, right, outputs, .. } => {
+            RelOp::Join { left, right, outputs, how, .. } => {
                 for (side, input) in [(Side::Left, left), (Side::Right, right)] {
                     inherit(
                         input,
                         &mut outputs.iter().filter(|o| o.1 == side).map(|(o, _, s)| (o.as_str(), s.as_str())),
                     )
+                }
+                // An inner join on `l.k = r.k` gives `k` once, the left's:
+                // the right's is the same value, and is read from it.
+                if *how == JoinKind::Inner {
+                    let given = |n: &&str| outputs.iter().any(|(_, side, source)| *side == Side::Right && source == n);
+                    inherit(right, &mut right.schema.names().filter(|n| !given(n)).map(|n| (n, n)));
                 }
             }
         }
@@ -470,6 +476,10 @@ fn foreign_column(e: &Expr) -> Option<&str> {
         e => e.children().into_iter().find_map(foreign_column),
     }
 }
+
+/// What follows the name of a join's column that collided with another
+/// (`x_right`, twice) in the name it is given instead.
+const NAME_COLLISION: &str = "__ibis_collision_";
 
 fn check_unique(fields: &[Field]) -> Result<()> {
     for (i, f) in fields.iter().enumerate() {
@@ -943,7 +953,7 @@ impl Table {
     }
 
     pub fn group_by(&self, keys: impl IntoIterator<Item = impl Into<Expr>>) -> GroupedTable {
-        GroupedTable { table: self.clone(), keys: named(keys) }
+        GroupedTable { table: self.clone(), keys: named(keys), having: vec![] }
     }
 
     pub fn order_by(&self, keys: impl IntoIterator<Item = impl Into<SortKey>>) -> Result<Table> {
@@ -1350,14 +1360,28 @@ impl Table {
         let dl = l.deref_map();
         // Joining a table with itself (or an ancestor of itself): the right
         // side needs its own identity, as Ibis does implicitly.
-        let right = if dl.keys().any(|(id, _)| *id == right.rel.id) { right.view() } else { right.clone() };
+        let named = right.rel.id;
+        let again = dl.keys().any(|(id, _)| *id == named);
+        let right = if again { right.view() } else { right.clone() };
         let r = &right.rel;
         let dr = r.deref_map();
         let field = |rel: &Arc<Rel>, name: &str| Expr::Field { rel: rel.clone(), name: name.to_string() };
         // Resolve every column to a Field of exactly `l` or `r`.
-        fn resolve(e: Expr, l: &Arc<Rel>, r: &Arc<Rel>, dl: &DerefMap, dr: &DerefMap) -> Result<Expr> {
+        // `mine` is the table the right side was given as, when the left side
+        // holds its columns too: a column bound to it then means the right's.
+        fn resolve(
+            e: Expr,
+            l: &Arc<Rel>,
+            r: &Arc<Rel>,
+            dl: &DerefMap,
+            dr: &DerefMap,
+            mine: Option<u64>,
+        ) -> Result<Expr> {
             let field = |rel: &Arc<Rel>, name: String| Expr::Field { rel: rel.clone(), name };
             match e {
+                Expr::Field { rel, name } if Some(rel.id) == mine && r.schema.field(&name).is_some() => {
+                    Ok(field(r, name))
+                }
                 Expr::Column(n) if l.schema.field(&n).is_some() => Ok(field(l, n)),
                 Expr::Column(n) if r.schema.field(&n).is_some() => Ok(field(r, n)),
                 Expr::Column(n) => invalid(format!("join predicate column {n:?} is in neither table")),
@@ -1372,7 +1396,7 @@ impl Table {
                     }
                 }
                 Expr::Agg { .. } => invalid("reductions aren't allowed in join predicates"),
-                e => e.map_children(&mut |c| resolve(c, l, r, dl, dr)),
+                e => e.map_children(&mut |c| resolve(c, l, r, dl, dr, mine)),
             }
         }
         let mut predicates = vec![];
@@ -1381,7 +1405,18 @@ impl Table {
                 JoinPred::Expr(e) => e,
                 JoinPred::Keys(a, b) => field(l, &a).eq(field(r, &b)),
             };
-            let e = resolve(e, l, r, &dl, &dr)?;
+            // A table joined to something that holds its columns already
+            // (`sales.join(&dates)` twice) is both sides at once. As in
+            // Ibis, the operand on the right of a comparison is the right
+            // table's: `left.join(&t, [col("a").ne(t.col("b"))])`.
+            let e = match e {
+                Expr::Binary(op, a, b) if again && op.is_comparison() => Expr::Binary(
+                    op,
+                    Box::new(resolve(*a, l, r, &dl, &dr, None)?),
+                    Box::new(resolve(*b, l, r, &dl, &dr, Some(named))?),
+                ),
+                e => resolve(e, l, r, &dl, &dr, None)?,
+            };
             // every column is now a Field, which carries its own type
             let t = e.dtype(&Schema::new(vec![]))?;
             if t != crate::DataType::Boolean {
@@ -1419,13 +1454,48 @@ impl Table {
                 if how == JoinKind::Inner && shared.contains(&f.name) {
                     continue;
                 }
-                let name = if ls.field(&f.name).is_some() { format!("{}_right", f.name) } else { f.name.clone() };
+                let mut name = if ls.field(&f.name).is_some() { format!("{}_right", f.name) } else { f.name.clone() };
+                // A name that collides even so (the third table of a chain
+                // of joins to have the column) stays out of reach by name:
+                // see `Table::collisions`.
+                if fields.iter().any(|g| g.name == name) {
+                    let taken = |n: &usize| fields.iter().any(|g| g.name == format!("{name}{NAME_COLLISION}{n}"));
+                    let n = (2..).find(|n| !taken(n)).expect("an unused number");
+                    name = format!("{name}{NAME_COLLISION}{n}");
+                }
                 outputs.push((name.clone(), Side::Right, f.name.clone()));
                 fields.push(Field::new(name, f.dtype.clone()));
             }
         }
         check_unique(&fields)?;
         Ok(self.wrap(RelOp::Join { left: l.clone(), right: r.clone(), how, predicates, outputs }, Schema::new(fields)))
+    }
+
+    /// The names that more than one column of this table would have: those
+    /// of a chain of joins whose third table (or a later one) has a column
+    /// the tables before it have too, so that `x_right` is taken already.
+    ///
+    /// As in Ibis, such a chain may be joined further, and columns chosen
+    /// from it by table (`joined.select([a.col("x"), c.col("x").name("cx")])`);
+    /// a backend refuses to run a query whose result still has them.
+    pub fn collisions(&self) -> Vec<&str> {
+        fn name(n: &str) -> Option<&str> {
+            n.split_once(NAME_COLLISION).map(|(name, _)| name)
+        }
+        let mut names: Vec<&str> = self.schema().names().filter_map(name).collect();
+        names.dedup();
+        names
+    }
+
+    /// An error for a result with [`Table::collisions`], for a backend to return.
+    pub fn check_collisions(&self) -> Result<()> {
+        match self.collisions() {
+            names if names.is_empty() => Ok(()),
+            names => invalid(format!(
+                "name collisions: {names:?}. More than one column of the joined tables would be named so: \
+                 select the columns meant by their tables (`t.col(..)`)"
+            )),
+        }
     }
 
     /// The first row of this table with the first of `right`, the second
@@ -1492,6 +1562,12 @@ impl Table {
         kept.select(columns.collect::<Vec<_>>())
     }
 
+    /// Every row of this table with every row of `right` (Ibis
+    /// `cross_join`).
+    pub fn cross_join(&self, right: &Table) -> Result<Table> {
+        self.join(right, [crate::expr::lit(true)], JoinKind::Inner)
+    }
+
     pub fn inner_join(&self, right: &Table, on: impl IntoIterator<Item = impl Into<JoinPred>>) -> Result<Table> {
         self.join(right, on, JoinKind::Inner)
     }
@@ -1533,10 +1609,31 @@ impl Table {
 pub struct GroupedTable {
     table: Table,
     keys: Vec<(String, Expr)>,
+    having: Vec<Expr>,
 }
 
 impl GroupedTable {
-    pub fn agg(self, metrics: impl IntoIterator<Item = impl Into<Expr>>) -> Result<Table> {
+    /// Keep the groups for which every condition holds (Ibis
+    /// `group_by(...).having(...)`). A condition is a reduction over the
+    /// group's rows: `count().ge(10)`.
+    pub fn having(mut self, conditions: impl IntoIterator<Item = Expr>) -> GroupedTable {
+        self.having.extend(conditions);
+        self
+    }
+
+    pub fn agg(mut self, metrics: impl IntoIterator<Item = impl Into<Expr>>) -> Result<Table> {
+        // the conditions are computed with the metrics, filtered on, and left out
+        let conditions = std::mem::take(&mut self.having);
+        if !conditions.is_empty() {
+            let metrics = named(metrics);
+            let kept: Vec<Expr> = self.keys.iter().chain(&metrics).map(|(name, _)| crate::expr::col(name)).collect();
+            let held = |i: usize| format!("ibis_having_{i}");
+            let n = conditions.len();
+            let conditions = conditions.into_iter().enumerate().map(|(i, c)| c.name(&held(i)));
+            let all: Vec<Expr> = metrics.into_iter().map(|(name, e)| e.name(&name)).chain(conditions).collect();
+            let grouped = self.agg(all)?;
+            return grouped.filter((0..n).map(|i| crate::expr::col(&held(i))).collect::<Vec<_>>())?.select(kept);
+        }
         let t = &self.table;
         let schema = t.schema();
         let keys = t.bind_named(self.keys, Ctx::Value)?;

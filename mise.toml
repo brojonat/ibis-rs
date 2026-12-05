@@ -27,11 +27,12 @@ description = "Stop backend containers and delete their data"
 run = "docker compose down --volumes"
 
 [tasks.setup]
-description = "Start Postgres; download Ibis testing data; generate TPC-H sf=0.01 into DuckDB/SQLite/Postgres"
+description = "Start Postgres; download Ibis testing data; generate TPC-H sf=0.01 into DuckDB/SQLite/Postgres and TPC-DS sf=0.45 into DuckDB"
 run = [
   "docker compose up --detach --wait --quiet-pull postgres",
   "scripts/download-data.sh",
   "uv run -q bench/tpch_data.py 0.01",
+  "uv run -q bench/tpcds_data.py 0.45",
 ]
 
 [tasks.build]
@@ -78,6 +79,11 @@ run = "uv run -q conformance/site.py"
 description = "Regenerate conformance/golden by running conformance/cases on Python Ibis (DuckDB; SQLite and Postgres for the cross-check)"
 depends = ["setup"]
 run = 'f() { uv run -q conformance/gen_goldens.py "$@"; }; f'
+
+[tasks.goldens-tpcds]
+description = "Regenerate conformance/golden/tpcds by running Ibis's own TPC-DS queries on Python Ibis (DuckDB): one JSON line per query"
+depends = ["setup"]
+run = 'f() { uv run -q conformance/gen_tpcds.py "$@"; }; f'
 
 [tasks.dev]
 description = "Rerun conformance on every change, tee to logs/dev.log"

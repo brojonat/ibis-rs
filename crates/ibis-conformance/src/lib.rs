@@ -15,6 +15,7 @@ mod moments;
 mod random;
 mod reductions;
 mod strings;
+pub mod tpcds;
 pub mod tpch;
 
 use std::collections::BTreeMap;
@@ -39,6 +40,8 @@ pub struct Paths {
     pub testing_data: PathBuf,
     /// TPC-H databases at scale factor 0.01 (bench/tpch_data.py).
     pub tpch: PathBuf,
+    /// The TPC-DS database at scale factor 0.45 (bench/tpcds_data.py).
+    pub tpcds: PathBuf,
 }
 
 impl Paths {
@@ -51,6 +54,7 @@ impl Paths {
             memtables: root.join("conformance/memtables.json"),
             testing_data,
             tpch: root.join("ci/tpch/sf0_01"),
+            tpcds: root.join("ci/tpcds/sf0_45"),
         }
     }
 
@@ -701,6 +705,72 @@ pub fn tpch_backend(paths: &Paths, name: &str) -> Result<Box<dyn Backend>> {
     })
 }
 
+/// The outcome of one query whose result Python Ibis's is kept for, in the
+/// order both return it.
+fn against_golden(backend: &dyn Backend, id: &str, golden: &Path, query: impl FnOnce() -> Result<Table>) -> Outcome {
+    let name = backend.name();
+    let mut out =
+        Outcome { id: id.to_string(), backend: name.to_string(), status: Status::Pass, sql: None, detail: Json::Null };
+    if !golden.exists() {
+        out.status = Status::NoGolden;
+        return out;
+    }
+    let result = (|| -> Result<Option<Json>> {
+        let expr = query()?;
+        out.sql = Some(backend.compile(&expr)?);
+        let got = backend.execute(&expr)?;
+        let want = read_parquet(golden)?;
+        Ok(diff(&canon(&want, true)?, &canon(&got, true)?))
+    })();
+    match result {
+        Ok(None) => {}
+        Ok(Some(d)) => {
+            out.status = Status::Fail;
+            out.detail = d;
+        }
+        Err(e) => {
+            out.status = error_status(name, &e);
+            out.detail = json!(e.to_string());
+        }
+    }
+    out
+}
+
+/// The backends Ibis's TPC-DS queries are run on. (Ibis runs them on
+/// DuckDB, ClickHouse and Trino of the nine here.)
+pub const TPCDS_BACKENDS: [&str; 1] = ["duckdb"];
+
+/// Run Ibis's TPC-DS queries (ids `tpcds::test_NN`, as in Ibis's test
+/// suite), comparing to conformance/golden/tpcds: what Python Ibis returns
+/// for the same query on DuckDB over the same data.
+pub fn run_tpcds(paths: &Paths, names: &[&str], filter: &str) -> Result<Vec<Outcome>> {
+    let queries: Vec<_> = tpcds::queries()
+        .into_iter()
+        .map(|(q, f)| (format!("tpcds::test_{}", &q[2..]), q, f))
+        .filter(|(id, _, _)| id.contains(filter))
+        .collect();
+    let names: Vec<&str> = names.iter().copied().filter(|n| TPCDS_BACKENDS.contains(n)).collect();
+    if queries.is_empty() || names.is_empty() {
+        return Ok(vec![]);
+    }
+    let per_backend = each(&names, |_duckdb| -> Result<Vec<Outcome>> {
+        let data = paths.tpcds.join("tpcds.duckdb");
+        if !data.exists() {
+            return Err(Error::Other(format!("{} missing; run `mise run setup`", data.display())));
+        }
+        let backend = ibis_duckdb::DuckDb::open(&data.display().to_string())?;
+        let db = tpcds::Tpcds::load(&backend)?;
+        Ok(queries
+            .iter()
+            .map(|(id, q, f)| {
+                let golden = paths.golden.join(format!("tpcds/{q}.parquet"));
+                against_golden(&backend, id, &golden, || f(&db))
+            })
+            .collect())
+    });
+    Ok(per_backend.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
+}
+
 /// Run Ibis's TPC-H queries (ids `tpch::test_NN`, as in Ibis's test suite)
 /// on each named backend, comparing to conformance/golden/tpch.
 pub fn run_tpch(paths: &Paths, names: &[&str], filter: &str) -> Result<Vec<Outcome>> {
@@ -713,51 +783,22 @@ pub fn run_tpch(paths: &Paths, names: &[&str], filter: &str) -> Result<Vec<Outco
         return Ok(vec![]);
     }
     let per_backend = each(names, |name| -> Result<Vec<Outcome>> {
-        let mut outcomes = vec![];
         let backend = tpch_backend(paths, name)?;
         let db = tpch::Tpch::load(backend.as_ref())?;
-        for (id, q, f) in &queries {
-            let mut out = Outcome {
-                id: id.clone(),
-                backend: name.to_string(),
-                status: Status::Pass,
-                sql: None,
-                detail: Json::Null,
-            };
-            // per backend: parity with Python Ibis on the same engine and data
-            // engines loaded from the parquet files DuckDB was built from share DuckDB's goldens
-            let golden_dir = if matches!(*name, "polars" | "clickhouse" | "impala" | "mysql" | "spark" | "trino") {
-                "duckdb"
-            } else {
-                name
-            };
-            let golden = paths.golden.join(format!("tpch/{golden_dir}/{q}.parquet"));
-            if !golden.exists() {
-                out.status = Status::NoGolden;
-                outcomes.push(out);
-                continue;
-            }
-            let result = (|| -> Result<Option<Json>> {
-                let expr = f(&db)?;
-                out.sql = Some(backend.compile(&expr)?);
-                let got = backend.execute(&expr)?;
-                let want = read_parquet(&golden)?;
-                Ok(diff(&canon(&want, true)?, &canon(&got, true)?))
-            })();
-            match result {
-                Ok(None) => {}
-                Ok(Some(d)) => {
-                    out.status = Status::Fail;
-                    out.detail = d;
-                }
-                Err(e) => {
-                    out.status = error_status(name, &e);
-                    out.detail = json!(e.to_string());
-                }
-            }
-            outcomes.push(out);
-        }
-        Ok(outcomes)
+        // per backend: parity with Python Ibis on the same engine and data
+        // engines loaded from the parquet files DuckDB was built from share DuckDB's goldens
+        let golden_dir = if matches!(*name, "polars" | "clickhouse" | "impala" | "mysql" | "spark" | "trino") {
+            "duckdb"
+        } else {
+            name
+        };
+        Ok(queries
+            .iter()
+            .map(|(id, q, f)| {
+                let golden = paths.golden.join(format!("tpch/{golden_dir}/{q}.parquet"));
+                against_golden(backend.as_ref(), id, &golden, || f(&db))
+            })
+            .collect())
     });
     Ok(per_backend.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
 }
