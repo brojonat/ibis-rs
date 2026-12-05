@@ -481,6 +481,28 @@ pub fn all() -> Vec<ClientCase> {
             check_rows(b, &t.name, &[vec![1.into(), 2.into()], vec![11.into(), 22.into()]])
         }));
     }
+    // Data with only some of a table's columns fills those; the others get
+    // their defaults. The table is made with the engine's own SQL, which is
+    // where a default is declared.
+    v.push(
+        case("test_insert_into_table_missing_columns", |b, _| {
+            let t = Temp::table(b);
+            let stored = match b.name() {
+                "clickhouse" => " ENGINE = Memory",
+                _ => "",
+            };
+            b.execute_statement(&format!("CREATE TABLE {} (a INT DEFAULT 1, b INT){stored}", t.name))?;
+            b.insert(&t.name, &integers("b", &[1])?, false)?;
+            check_rows(b, &t.name, &[vec![1.into(), 1.into()]])?;
+            // and so with the rows of a query
+            let two = Table::from_rows(&["b"], &[vec![Value::Int(2)]])?;
+            b.insert_from(&t.name, &two, false)?;
+            let got = rows(b, &b.table(&t.name)?.order_by(["b"])?)?;
+            let want = [[1, 1], [1, 2]].map(|row| row.map(Value::Int).to_vec());
+            check(got == want, || format!("want {want:?}, got {got:?}"))
+        })
+        .notimpl(&["polars", "impala"]),
+    );
     v.push(case("test_overwrite", |b, _| {
         let (x, y) = (Temp::table(b), Temp::table(b));
         let count = |t: &Table| -> Result<usize> { Ok(b.execute(t)?.iter().map(|batch| batch.num_rows()).sum()) };
@@ -597,6 +619,32 @@ pub fn all() -> Vec<ClientCase> {
             }
             check(b.list_tables()?.contains(&t.name), || format!("{} is not listed", t.name))?;
             check_rows(b, &t.name, &want)
+        }));
+    }
+    // The same from a Polars frame, eager or lazy: as the data of the
+    // table, and as a memtable the table is made from.
+    for (id, from_memtable, lazy) in [
+        ("polars dataframe", false, false),
+        ("polars lazyframe", false, true),
+        ("memtable polars dataframe", true, false),
+        ("memtable polars lazyframe", true, true),
+    ] {
+        v.push(case(&format!("test_create_table_in_memory[{id}]"), move |b, _| {
+            use ibis_polars::polars::prelude::{IntoLazy, df};
+            let t = Temp::table(b);
+            let frame = df!("a" => ["a"], "b" => [1i64]).map_err(|e| Error::Other(e.to_string()))?;
+            match (from_memtable, lazy) {
+                (false, false) => b.create_table(&t.name, &ibis_polars::to_arrow(frame)?)?,
+                (false, true) => b.create_table(&t.name, &ibis_polars::to_arrow(frame.lazy())?)?,
+                (true, false) => {
+                    b.create_table_from(&t.name, &ibis_polars::memtable(frame)?, CreateOptions::default())?
+                }
+                (true, true) => {
+                    b.create_table_from(&t.name, &ibis_polars::memtable(frame.lazy())?, CreateOptions::default())?
+                }
+            }
+            check(b.list_tables()?.contains(&t.name), || format!("{} is not listed", t.name))?;
+            check_rows(b, &t.name, &[vec![Value::from("a"), Value::Int(1)]])
         }));
     }
     // A table of the engine joined with the result of a query, held in

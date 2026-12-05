@@ -236,9 +236,21 @@ pub trait Backend: Send + Sync {
         self.unsupported("drop_table")
     }
 
+    /// Run one statement in the engine's own SQL for its effect, as written
+    /// (Ibis `con.raw_sql`): what the methods here have no word for, such as
+    /// an index or a column default. For the rows of a query, see
+    /// [`Backend::sql`].
+    fn execute_statement(&self, sql: &str) -> Result<()> {
+        let _ = sql;
+        self.unsupported("execute_statement")
+    }
+
     /// Append rows to a table, or with `overwrite` replace its rows (Ibis
     /// `con.insert`). The data's columns are matched to the table's by
     /// name, or by position when the names differ, and cast to their types.
+    /// Data with only some of the table's columns, by name, fills those:
+    /// the others get their default, which is NULL unless the table was
+    /// created with another.
     fn insert(&self, name: &str, data: &[RecordBatch], overwrite: bool) -> Result<()> {
         let _ = (name, data, overwrite);
         self.unsupported("insert")

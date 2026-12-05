@@ -16,12 +16,31 @@ use crate::dialect::Dialect;
 pub struct Target<'a> {
     pub namespace: &'a Namespace,
     pub name: &'a str,
+    /// The data loaded has only some of the table's columns, which the
+    /// statement must name.
+    pub partial: bool,
 }
 
-impl Target<'_> {
+impl<'a> Target<'a> {
+    pub fn new(namespace: &'a Namespace, name: &'a str) -> Target<'a> {
+        Target { namespace, name, partial: false }
+    }
+
     /// The table as SQL names it: see [`qualified`].
     pub fn sql(&self, d: &dyn Dialect) -> Result<String> {
         qualified(d, self.namespace, self.name)
+    }
+
+    /// The table as an `INSERT INTO` or `COPY` names it for data shaped
+    /// like `schema`: followed by those columns when they are not all of
+    /// the table's.
+    pub fn into_sql(&self, d: &dyn Dialect, schema: &Schema) -> Result<String> {
+        let table = self.sql(d)?;
+        if !self.partial {
+            return Ok(table);
+        }
+        let columns: Vec<String> = schema.names().map(|n| d.quote_ident(n)).collect();
+        Ok(format!("{table} ({})", columns.join(", ")))
     }
 }
 
@@ -96,13 +115,12 @@ pub fn with_memtables<T>(c: &dyn SqlClient, table: &Table, run: impl FnOnce(&Tab
     let d = c.dialect();
     let created = staged.iter().try_for_each(|s| {
         let temp = d.temporary().is_some() && (s.reads == 1 || d.temporary_read_twice());
-        let to = Target { namespace: Namespace::CURRENT, name: &s.name };
+        let to = Target::new(Namespace::CURRENT, &s.name);
         create_table_at(c, &to, &s.schema, s.data.as_slice(), CreateOptions { overwrite: false, temp })
     });
     let out = created.and_then(|()| run(&loaded));
     // every name: a table whose load failed is there too
-    let drop =
-        |s: &ibis_core::Staged| drop_at(c, "TABLE", &Target { namespace: Namespace::CURRENT, name: &s.name }, true);
+    let drop = |s: &ibis_core::Staged| drop_at(c, "TABLE", &Target::new(Namespace::CURRENT, &s.name), true);
     let dropped = staged.iter().map(drop).collect::<Result<Vec<()>>>();
     let out = out?;
     dropped.map(|_| out)
@@ -134,7 +152,7 @@ pub fn create_table(
     data: &[RecordBatch],
     options: CreateOptions,
 ) -> Result<()> {
-    create_table_at(c, &Target { namespace: c.namespace(), name }, schema, data, options)
+    create_table_at(c, &Target::new(c.namespace(), name), schema, data, options)
 }
 
 fn create_table_at(
@@ -164,11 +182,11 @@ fn drop_at(c: &dyn SqlClient, kind: &str, target: &Target, force: bool) -> Resul
 }
 
 pub fn drop_table(c: &dyn SqlClient, name: &str, force: bool) -> Result<()> {
-    drop_at(c, "TABLE", &Target { namespace: c.namespace(), name }, force)
+    drop_at(c, "TABLE", &Target::new(c.namespace(), name), force)
 }
 
 pub fn drop_view(c: &dyn SqlClient, name: &str, force: bool) -> Result<()> {
-    drop_at(c, "VIEW", &Target { namespace: c.namespace(), name }, force)
+    drop_at(c, "VIEW", &Target::new(c.namespace(), name), force)
 }
 
 pub fn rename_table(c: &dyn SqlClient, old: &str, new: &str) -> Result<()> {
@@ -195,21 +213,38 @@ pub fn create_view(c: &dyn SqlClient, name: &str, source: &Table, overwrite: boo
     c.statement(&format!("CREATE VIEW {} AS {query}", c.ident(name)?))
 }
 
+/// The columns of `table` that data with the columns `given` fills, when
+/// they are only some of them: fewer than the table has, and each one of
+/// the table's by name. The others are left to their defaults.
+fn some_columns(table: &Schema, given: &[&str]) -> Option<Schema> {
+    if given.len() >= table.len() {
+        return None;
+    }
+    given.iter().map(|n| table.field(n).cloned()).collect::<Option<Vec<Field>>>().map(Schema::new)
+}
+
 pub fn insert(c: &dyn SqlClient, name: &str, data: &[RecordBatch], overwrite: bool) -> Result<()> {
     let table = c.table(name)?;
+    let given = data.first().map(|batch| batch.schema());
+    let names: Vec<&str> = given.iter().flat_map(|g| g.fields()).map(|f| f.name().as_str()).collect();
+    let some = given.as_ref().and_then(|_| some_columns(table.schema(), &names));
+    let to = Target { partial: some.is_some(), ..Target::new(c.namespace(), name) };
+    let schema = some.as_ref().unwrap_or(table.schema());
     // shaped before anything is deleted: data that does not fit changes nothing
-    let data = conform_to(data, table.schema())?;
+    let data = conform_to(data, schema)?;
     if overwrite {
         truncate(c, name)?;
     }
-    c.load(&Target { namespace: c.namespace(), name }, table.schema(), &data)
+    c.load(&to, schema, &data)
 }
 
-/// `INSERT INTO name SELECT ...`, the columns in the table's order and types.
+/// `INSERT INTO name SELECT ...`, the columns in the table's order and
+/// types; or those of the query, when they are only some of the table's.
 pub fn insert_from(c: &dyn SqlClient, name: &str, source: &Table, overwrite: bool) -> Result<()> {
     let d = c.dialect();
     let target = c.table(name)?;
-    if source.schema().len() != target.schema().len() {
+    let some = some_columns(target.schema(), &source.schema().names().collect::<Vec<_>>());
+    if some.is_none() && source.schema().len() != target.schema().len() {
         return Err(ibis_core::Error::Invalid(format!(
             "the query has {} columns, the table {name:?} has {} ({})",
             source.schema().len(),
@@ -217,17 +252,20 @@ pub fn insert_from(c: &dyn SqlClient, name: &str, source: &Table, overwrite: boo
             target.schema()
         )));
     }
-    let by_name = target.schema().names().all(|n| source.schema().field(n).is_some());
-    let columns = target.schema().fields.iter().zip(&source.schema().fields).map(|(to, from)| {
+    let to = Target { partial: some.is_some(), ..Target::new(c.namespace(), name) };
+    let filled = some.as_ref().unwrap_or(target.schema());
+    let by_name = filled.names().all(|n| source.schema().field(n).is_some());
+    let columns = filled.fields.iter().zip(&source.schema().fields).map(|(to, from)| {
         let column = ibis_core::prelude::col(if by_name { &to.name } else { &from.name });
         column.cast(to.dtype.clone()).name(&to.name)
     });
     with_memtables(c, &source.select(columns.collect::<Vec<_>>())?, |shaped| {
         let query = compile(d, shaped)?;
+        let into = to.into_sql(d, filled)?;
         if overwrite {
             truncate(c, name)?;
         }
-        c.statement(&format!("INSERT INTO {} {query}", c.ident(name)?))
+        c.statement(&format!("INSERT INTO {into} {query}"))
     })
 }
 
@@ -416,6 +454,9 @@ macro_rules! sql_client_methods {
         }
         fn drop_table(&self, name: &str, force: bool) -> ::ibis_core::Result<()> {
             $crate::ddl::drop_table(self, name, force)
+        }
+        fn execute_statement(&self, sql: &str) -> ::ibis_core::Result<()> {
+            $crate::SqlClient::statement(self, sql)
         }
         fn insert(&self, name: &str, data: &[::arrow_array::RecordBatch], overwrite: bool) -> ::ibis_core::Result<()> {
             $crate::ddl::insert(self, name, data, overwrite)

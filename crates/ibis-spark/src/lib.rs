@@ -250,7 +250,7 @@ impl SqlClient for Spark {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        for statement in insert_statements(&self.dialect, &to.sql(&self.dialect)?, schema, data)? {
+        for statement in insert_statements(&self.dialect, &to.into_sql(&self.dialect, schema)?, schema, data)? {
             self.execute_statement(&statement)?;
         }
         Ok(())

@@ -200,10 +200,17 @@ impl SqlClient for DuckDb {
         // checks that a table of a catalog is said to be in a database
         to.sql(&self.dialect)?;
         let conn = self.conn.lock().unwrap();
-        let app = match (&to.namespace.catalog, &to.namespace.database) {
-            (Some(catalog), Some(database)) => conn.appender_to_catalog_and_db(to.name, catalog, database),
-            (_, Some(database)) => conn.appender_to_db(to.name, database),
-            _ => conn.appender(to.name),
+        // only some of the table's columns: they are named, the rest get their defaults
+        let columns: Vec<&str> = schema.names().collect();
+        let app = match (&to.namespace.catalog, &to.namespace.database, to.partial) {
+            (Some(catalog), Some(database), false) => conn.appender_to_catalog_and_db(to.name, catalog, database),
+            (Some(catalog), Some(database), true) => {
+                conn.appender_with_columns_to_catalog_and_db(to.name, catalog, database, &columns)
+            }
+            (_, Some(database), false) => conn.appender_to_db(to.name, database),
+            (_, Some(database), true) => conn.appender_with_columns_to_db(to.name, database, &columns),
+            (_, None, false) => conn.appender(to.name),
+            (_, None, true) => conn.appender_with_columns(to.name, &columns),
         };
         let mut app = app.map_err(|e| exec_err("<appender>", e))?;
         // The appender takes no Arrow null array; a column of that type

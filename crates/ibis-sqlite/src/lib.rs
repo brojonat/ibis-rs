@@ -569,7 +569,7 @@ impl SqlClient for Sqlite {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let q = to.sql(&self.dialect)?;
+        let q = to.into_sql(&self.dialect, schema)?;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|e| exec_err("BEGIN", e))?;
         let placeholders = vec!["?"; schema.len()].join(", ");

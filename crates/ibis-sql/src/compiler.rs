@@ -64,7 +64,7 @@ fn snake(name: &str) -> String {
 
 /// `CREATE TABLE` DDL for `schema` (no `OR REPLACE`: not portable).
 pub fn create_table_sql(d: &dyn Dialect, name: &str, schema: &Schema) -> Result<String> {
-    let to = crate::ddl::Target { namespace: ibis_core::Namespace::CURRENT, name };
+    let to = crate::ddl::Target::new(ibis_core::Namespace::CURRENT, name);
     crate::ddl::create_table_statement(d, &to, schema, false)
 }
 

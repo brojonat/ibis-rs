@@ -378,7 +378,7 @@ impl SqlClient for ClickHouse {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let q = to.sql(&self.dialect)?;
+        let q = to.into_sql(&self.dialect, schema)?;
         let mut body = String::new();
         if schema.fields.iter().any(|f| f.dtype.is_nested()) {
             // arrays, tuples and maps travel as JSON; a NULL one becomes the type's default

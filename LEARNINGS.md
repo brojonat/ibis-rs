@@ -1371,3 +1371,16 @@ Other things from the same batch:
   shared function reads names from Impala (`name, comment`) and Spark.
 - A unit test matched the `Debug` text of a `RelOp::Table`
   (`Table { name: "x" }`) and broke when the variant gained a field.
+
+## Inserting some of a table's columns
+
+- A loader names the columns only when they are not all of the table's
+  (`Target::partial`), not always: `INSERT INTO t (a, b) VALUES` is not
+  taken by a Spark before 3.4, and the old-Spark pass is still to come.
+- Impala refuses `DEFAULT` on a column of a Parquet table ("Unsupported
+  column options for file format 'PARQUET'"): only Kudu tables have
+  defaults. Ibis marks the test the same.
+- `check_rows` orders by the first column only. Two rows that tie there
+  come back in the engine's order: a check on them passed on seven
+  backends before it was noticed, by reading it.
+

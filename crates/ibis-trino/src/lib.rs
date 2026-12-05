@@ -455,7 +455,7 @@ impl SqlClient for Trino {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let statements = insert_statements(&self.dialect, &to.sql(&self.dialect)?, schema, data)?;
+        let statements = insert_statements(&self.dialect, &to.into_sql(&self.dialect, schema)?, schema, data)?;
         let next = AtomicUsize::new(0);
         let worker = || -> Result<()> {
             while let Some(stmt) = statements.get(next.fetch_add(1, Ordering::Relaxed)) {

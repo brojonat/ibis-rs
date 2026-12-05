@@ -444,6 +444,27 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         let got = rows(b, &t.order_by(["a"])?)?;
         check(got == want, || format!("want {want:?}, got {got:?}"))
     }));
+    for (id, lazy) in [("False", false), ("True", true)] {
+        v.push(test(&format!("test_memtable_construct_from_polars[{id}]"), move |b, _| {
+            use ibis_polars::polars::prelude::{IntoLazy, df};
+            let frame = df!(
+                "a" => ["a", "b", "c"],
+                "b" => [1i64, 2, 3],
+                "c" => [1.0, 2.0, 3.0],
+                "d" => [None, Some("b"), None],
+            )
+            .map_err(|e| Error::Other(e.to_string()))?;
+            let t = if lazy { ibis_polars::memtable(frame.lazy())? } else { ibis_polars::memtable(frame)? };
+            let types = t.schema().to_string();
+            check(types == "a: string, b: int64, c: float64, d: string", || format!("the columns are {types}"))?;
+            let row = |a: &str, b: i64, d: Option<&str>| {
+                vec![a.into(), Value::Int(b), Value::Float(b as f64), d.map_or(Value::Null, Value::from)]
+            };
+            let want = [row("a", 1, None), row("b", 2, Some("b")), row("c", 3, None)];
+            let got = rows(b, &t.order_by(["a"])?)?;
+            check(got == want, || format!("want {want:?}, got {got:?}"))
+        }));
+    }
     v.push(test("test_simple_memtable_construct", |b, _| {
         let t = Table::from_rows(&["a"], &[vec![1.into()], vec![2.into()]])?;
         let mut got = rows(b, &t.select(["a"])?)?;

@@ -488,7 +488,7 @@ mod tests {
     fn create_table_says_what_is_temporary_and_what_is_not_null() {
         let mut schema = Schema::of(&[("a", DataType::Int64), ("s", DataType::String)]);
         schema.fields[0].nullable = false;
-        let here = Target { namespace: ibis_core::Namespace::CURRENT, name: "t" };
+        let here = Target::new(ibis_core::Namespace::CURRENT, "t");
         let ddl = |temp| ddl::create_table_statement(&GenericDialect, &here, &schema, temp).unwrap();
         assert_eq!(ddl(false), r#"CREATE TABLE "t" ("a" BIGINT NOT NULL, "s" VARCHAR)"#);
         assert_eq!(ddl(true), r#"CREATE TEMPORARY TABLE "t" ("a" BIGINT NOT NULL, "s" VARCHAR)"#);
@@ -511,7 +511,7 @@ mod tests {
         let nowhere = Namespace { catalog: Some("cat".into()), database: None };
         assert!(qualified(&GenericDialect, &nowhere, "u").is_err());
         // a temporary table is the connection's
-        let to = Target { namespace: &other, name: "u" };
+        let to = Target::new(&other, "u");
         assert_eq!(
             ddl::create_table_statement(&GenericDialect, &to, &schema, false).unwrap(),
             r#"CREATE TABLE "other"."u" ("a" BIGINT)"#

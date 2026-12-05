@@ -227,8 +227,7 @@ impl SqlClient for MySql {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let _ = schema;
-        let head = format!("INSERT INTO {} VALUES ", to.sql(&self.dialect)?);
+        let head = format!("INSERT INTO {} VALUES ", to.into_sql(&self.dialect, schema)?);
         let mut stmt = String::new();
         for b in data {
             for row in batch_to_rows(b)? {

@@ -37,6 +37,9 @@ use std::sync::{Arc, Mutex};
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, conform_to, rows_to_batch};
 use ibis_core::{Backend, CreateOptions, DataType, Error, Field, Rel, Result, Schema, Table, Value};
+/// The Polars this crate is built with, for the frames given to
+/// [`Polars::register`], [`memtable`] and [`to_arrow`].
+pub use polars;
 use polars::prelude as pl;
 use polars::prelude::{IntoLazy, IntoSeries, NamedFrom};
 
@@ -305,12 +308,8 @@ impl Polars {
 
     /// Make a Polars `DataFrame` queryable under `name`.
     pub fn register(&self, name: &str, df: pl::DataFrame) -> Result<()> {
-        let fields = df
-            .columns()
-            .iter()
-            .map(|c| Ok(Field::new(c.name().as_str(), from_pl(c.dtype())?)))
-            .collect::<Result<Vec<_>>>()?;
-        self.tables.lock().unwrap().insert(name.to_string(), (df, Schema::new(fields)));
+        let schema = frame_schema(&df)?;
+        self.tables.lock().unwrap().insert(name.to_string(), (df, schema));
         Ok(())
     }
 
@@ -362,27 +361,52 @@ impl Polars {
 
     /// Run the query, returning rows in the Ibis output schema.
     pub(crate) fn rows(&self, lf: pl::LazyFrame, schema: &Schema) -> Result<Vec<Vec<Value>>> {
-        let df = lf.collect().map_err(pl_err)?;
-        if df.width() != schema.len() {
-            return Err(Error::Other(format!(
-                "polars: result has {} columns, expected {} ({schema})",
-                df.width(),
-                schema.len()
-            )));
-        }
-        let mut cols: Vec<Vec<Value>> = Vec::with_capacity(schema.len());
-        for (c, f) in df.columns().iter().zip(&schema.fields) {
-            // decimals travel as floats, like every other backend's rows
-            let target = match &f.dtype {
-                DataType::Decimal { .. } => pl::DataType::Float64,
-                DataType::Null => c.dtype().clone(),
-                t => to_pl(t),
-            };
-            let s = c.as_materialized_series().cast(&target).map_err(pl_err)?;
-            cols.push(s.iter().map(|av| value(av, &f.dtype)).collect::<Result<_>>()?);
-        }
-        Ok((0..df.height()).map(|i| cols.iter().map(|c| c[i].clone()).collect()).collect())
+        frame_rows(&lf.collect().map_err(pl_err)?, schema)
     }
+}
+
+/// The schema a Polars frame has as a table.
+fn frame_schema(df: &pl::DataFrame) -> Result<Schema> {
+    let field = |c: &pl::Column| Ok(Field::new(c.name().as_str(), from_pl(c.dtype())?));
+    Ok(Schema::new(df.columns().iter().map(field).collect::<Result<Vec<_>>>()?))
+}
+
+/// The rows of a Polars `DataFrame` or `LazyFrame` as Arrow data: what
+/// `create_table` and `insert` take, on any backend.
+pub fn to_arrow(frame: impl pl::IntoLazy) -> Result<Vec<RecordBatch>> {
+    let df = frame.lazy().collect().map_err(pl_err)?;
+    let schema = frame_schema(&df)?;
+    Ok(vec![rows_to_batch(&schema, &frame_rows(&df, &schema)?)?])
+}
+
+/// A Polars `DataFrame` or `LazyFrame` as a table in memory (Ibis
+/// `ibis.memtable(frame)`), which a query on any backend may read. A lazy
+/// frame is collected here.
+pub fn memtable(frame: impl pl::IntoLazy) -> Result<Table> {
+    ibis_core::memtable(to_arrow(frame)?)
+}
+
+/// The rows of a frame, as values of `schema`'s types.
+fn frame_rows(df: &pl::DataFrame, schema: &Schema) -> Result<Vec<Vec<Value>>> {
+    if df.width() != schema.len() {
+        return Err(Error::Other(format!(
+            "polars: result has {} columns, expected {} ({schema})",
+            df.width(),
+            schema.len()
+        )));
+    }
+    let mut cols: Vec<Vec<Value>> = Vec::with_capacity(schema.len());
+    for (c, f) in df.columns().iter().zip(&schema.fields) {
+        // decimals travel as floats, like every other backend's rows
+        let target = match &f.dtype {
+            DataType::Decimal { .. } => pl::DataType::Float64,
+            DataType::Null => c.dtype().clone(),
+            t => to_pl(t),
+        };
+        let s = c.as_materialized_series().cast(&target).map_err(pl_err)?;
+        cols.push(s.iter().map(|av| value(av, &f.dtype)).collect::<Result<_>>()?);
+    }
+    Ok((0..df.height()).map(|i| cols.iter().map(|c| c[i].clone()).collect()).collect())
 }
 
 impl Backend for Polars {

@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,555 Ibis tests (1,223 expression cases, 332 procedures) + 22 TPC-H queries. DuckDB 1,534, Trino 1,503, Postgres 1,494, Spark 1,476, Polars 1,456, ClickHouse 1,418, SQLite 1,101, Impala 1,059, MySQL 1,043; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,552 of 1,668 applicable test ids (93%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,562 Ibis tests (1,223 expression cases, 339 procedures) + 22 TPC-H queries. DuckDB 1,541, Trino 1,510, Postgres 1,501, Spark 1,483, Polars 1,462, ClickHouse 1,425, SQLite 1,108, Impala 1,065, MySQL 1,050; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,559 of 1,668 applicable test ids (93%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -85,7 +85,8 @@ Coverage of the Ibis suite: 1,552 of 1,668 applicable test ids (93%); per module
   - [ ] Spark runs out of memory planning a union of 129 queries on the test server (1.5 GB heap), and the Thrift server dies of it: `test_table_info_large` and `test_table_describe_large` do not ask Spark. A hand-written `UNION ALL` of that many fails the same way, so the fix is the one above (fewer queries), or more memory
   - [ ] `pivot_wider` takes the names of the new columns (Ibis queries for them while building); Ibis's `names_prefix`, `names_sep`, `values_fill` and several `values_from` columns are not ported. `pivot_longer`'s `names_pattern`, `names_transform` and `values_transform` neither
   - [ ] `distinct_on` on MySQL and Impala (no `first`/`last` aggregate: a `ROW_NUMBER` per group would do, given an order)
-  - [ ] `test_memtable_construct_from_polars` (2 ids: a memtable from a Polars `DataFrame`, for ibis-polars; with the four `[polars ...]` ids of `test_create_table_in_memory` in test_client). `Table::of` (a table of one row of values, `test_named_literal`) is a one-row memtable underneath, so it is staged like one: a `SELECT` with no `FROM` would need a relation of its own
+  - [x] `test_memtable_construct_from_polars` (2 ids): `ibis_polars::memtable(frame)` is a Polars `DataFrame` or `LazyFrame` as a memtable any backend reads
+  - [ ] `Table::of` (a table of one row of values, `test_named_literal`) is a one-row memtable underneath, so it is staged like one: a `SELECT` with no `FROM` would need a relation of its own
   - [x] `hashbytes` (SHA-256 as bytes, every SQL backend but SQLite)
   - [ ] ibis-impala: a result column of bytes is read as text, so bytes that are not UTF-8 are garbled (`test_hashbytes` is an expected failure there). ClickHouse had the same and now asks for the column as hexadecimal digits; bytes inside an array or a struct are still text on both
   - [ ] `hexdigest` and `hashbytes` with another algorithm than SHA-256, and on SQLite and Polars (needs a SHA-256 in Rust: a dependency)
@@ -136,7 +137,9 @@ Coverage of the Ibis suite: 1,552 of 1,668 applicable test ids (93%); per module
   - [x] Slice 1, table lifecycle: `Backend::{drop_table, insert, insert_from, rename_table, create_view, drop_view, create_empty_table}`; shared DDL text in `ibis_sql::ddl` (`SqlClient`, `sql_client_methods!`); each backend's loader split from its `create_table` so `insert` reuses it. 25 ids ported, passing on all nine backends (Polars: views unsupported)
   - [x] Slice 1, the rest: test_insert_using_col_name_not_position (3), test_overwrite (`Backend::create_table_from`), views on Polars
   - [x] Slice 2: `Backend::create_table_with` with `CreateOptions { overwrite, temp }` (now the one method a backend implements to create a table), `NOT NULL` columns written and read back, `upsert`/`upsert_from` (`MERGE INTO`: DuckDB and Postgres), `Backend::sql` (`RelOp::Sql`). 18 ids ported; 43 of test_client's 83 applicable ids are still missing
-  - [ ] Left from slices 1 and 2: test_insert_into_table_missing_columns (insert only the columns given, so a column's `DEFAULT` applies; needs a statement method on `Backend` for the test's DDL), test_create_table_timestamp (needs the timestamp scale; applies to Trino only)
+  - [x] test_insert_into_table_missing_columns: `insert` and `insert_from` fill only the columns given (the loaders name them: `Target::partial`), and `Backend::execute_statement` runs the test's DDL
+  - [ ] test_create_table_timestamp (needs the timestamp scale; applies to Trino only)
+  - [ ] `insert` of some columns on Polars: there are no defaults there, and the columns left out would be NULL
   - [x] `con.sql` on Polars, through `polars-sql` (the Polars project's own crate, the `sql` feature of `polars`)
   - [ ] `upsert` where there is no `MERGE`: MySQL (`INSERT ... ON DUPLICATE KEY UPDATE`) and SQLite (`ON CONFLICT DO UPDATE`) have their own forms, both needing a unique index on the column; Ibis does not use them either
   - [ ] ClickHouse temporary tables: need a `session_id` on every request, and a session takes one request at a time
@@ -146,7 +149,8 @@ Coverage of the Ibis suite: 1,552 of 1,668 applicable test ids (93%); per module
   - [ ] `create_catalog` / `drop_catalog`: DuckDB's `ATTACH`/`DETACH` and Trino's `CREATE CATALOG ... USING connector` (which needs `catalog.management=dynamic` on the server) are the two candidates; neither is Ibis's `create_catalog`
   - [ ] `list_tables` on DuckDB lists the tables of every schema and catalog (a table name in two schemas is listed twice); on `con.database(..)` it lists that database's only
   - [x] Slice 4: `ibis.memtable`: test_in_memory_table (5), the filter, aggregate and self-join of one, test_insert_from_memtable, test_create_table_in_memory from Arrow batches and from a memtable (4). 25 of test_client's 78 applicable ids are still missing
-  - [ ] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `Polars::register` takes a `DataFrame`; the other backends would need it as Arrow
+  - [x] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `ibis_polars::to_arrow(frame)` is its rows as Arrow data, `ibis_polars::memtable(frame)` a memtable of them
+  - [ ] `ibis_polars::to_arrow` goes through rows of `Value`s, as every result of the Polars backend does: Polars's own Arrow export (its arrays are polars-arrow's, not arrow-rs's) would skip the copy
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test
   - [ ] Still to decide: `test_from_connection` (2 ids; wrapping a driver connection: `Postgres::new(client)` exists, and each backend would need its own). `test_schema_with_caching` and `test_connect_url[postgresql]` are ported; `test_close_connection` and the two Spark-session ids of `test_connect_url` are not applicable
 - [x] test_dot_sql: `Table::alias`, `Backend::sql_over` (Ibis `t.sql`), `Table::as_scalar`. 15 ids ported as procedures (`crates/ibis-conformance/src/dot_sql.rs`), passing on all nine backends; 45 ids not applicable (sqlglot transpiling between dialects, a repr test)

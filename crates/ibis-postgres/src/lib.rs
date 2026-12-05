@@ -766,8 +766,7 @@ impl SqlClient for Postgres {
     }
 
     fn load(&self, to: &Target, schema: &Schema, data: &[RecordBatch]) -> Result<()> {
-        let _ = schema;
-        let copy = format!("COPY {} FROM STDIN (FORMAT csv)", to.sql(&self.dialect)?);
+        let copy = format!("COPY {} FROM STDIN (FORMAT csv)", to.into_sql(&self.dialect, schema)?);
         let mut client = self.client.lock().unwrap();
         let mut w = client.copy_in(&copy).map_err(|e| exec_err(&copy, e))?;
         for b in data {
