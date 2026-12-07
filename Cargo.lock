@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-clickhouse"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "arrow-csv 60.1.0",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "arrow-buffer 60.1.0",
@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-duckdb"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "duckdb",
@@ -2180,11 +2180,11 @@ dependencies = [
 
 [[package]]
 name = "ibis-hiveserver2"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ibis-impala"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-mysql"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2204,7 +2204,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-polars"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2213,7 +2213,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "chrono",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-rs"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-clickhouse",
@@ -2242,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-spark"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-sql"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2261,7 +2261,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-sqlite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",
@@ -2272,7 +2272,7 @@ dependencies = [
 
 [[package]]
 name = "ibis-trino"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
  "ibis-core",

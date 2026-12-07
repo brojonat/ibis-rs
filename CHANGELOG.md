@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+Every crate of the workspace, at one version from here on: ibis-core, ibis-sql, ibis-hiveserver2, ibis-polars, ibis-duckdb, ibis-sqlite, ibis-postgres, ibis-mysql, ibis-clickhouse, ibis-trino, ibis-spark, ibis-impala and ibis-rs.
+
 ### Added
 - Arrays, structs and maps. `DataType::{Array, Struct, Map}` with Arrow conversion and `FromStr` for Ibis's type spellings (`"map<string, array<int64>>".parse()`); `Value::{Array, Struct, Map}`, and `lit(vec![1, 2, 3])` is an array literal.
 - Expressions over them, named as in Ibis: `array`, `struct_`, `map`, `range`; on arrays `at`, `slice`, `concat` (and `+`), `repeat` (and `*`), `contains`, `index`, `remove`, `unique`, `sort`, `union`, `intersect`, `flatten`, `zip`, `mins`/`maxs`/`sums`/`means`/`anys`/`alls`/`modes`, `map`/`filter` and their `_with_index` forms taking Rust closures, `unnest`; on structs `field`; on maps `get`, `get_or`, `contains`, `keys`, `values`, `length`, `+`. `collect` aggregates a column into an array.

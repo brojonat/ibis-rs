@@ -46,8 +46,8 @@ Ported so far: `test_generic`, `test_numeric`, `test_string`, `test_aggregation`
 
 ```toml
 [dependencies]
-ibis-rs = "0.1"                                                   # Polars, in process
-ibis-rs = { version = "0.1", features = ["sqlite", "postgres"] }  # more engines: duckdb, sqlite, postgres, mysql, clickhouse, trino, spark, impala
+ibis-rs = "0.2"                                                   # Polars, in process
+ibis-rs = { version = "0.2", features = ["sqlite", "postgres"] }  # more engines: duckdb, sqlite, postgres, mysql, clickhouse, trino, spark, impala
 ```
 
 ```rust
