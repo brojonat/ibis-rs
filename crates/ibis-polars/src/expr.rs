@@ -205,7 +205,7 @@ impl Tx<'_> {
                 self.expr(&inner.as_ref().clone().as_timestamp(ibis_core::IntervalUnit::Second))?
             }
             // a cast reads no fraction of a second; `to_datetime` works out the format
-            Expr::Cast(inner, DataType::Timestamp { tz: None }) if self.dtype(inner)? == DataType::String => {
+            Expr::Cast(inner, DataType::Timestamp { tz: None, .. }) if self.dtype(inner)? == DataType::String => {
                 let options = pl::StrptimeOptions { strict: false, ..Default::default() };
                 self.expr(inner)?.str().to_datetime(Some(pl::TimeUnit::Microseconds), None, options, pl::lit("raise"))
             }
@@ -294,10 +294,10 @@ impl Tx<'_> {
         // Polars does not compare a timestamp in a zone with one that has
         // none: the one without is the same moment read as UTC
         let (a, b) = match (self.dtype(l)?, self.dtype(r)?) {
-            (zoned @ DataType::Timestamp { tz: Some(_) }, DataType::Timestamp { tz: None }) => {
+            (zoned @ DataType::Timestamp { tz: Some(_), .. }, DataType::Timestamp { tz: None, .. }) => {
                 (a, b.cast(to_pl(&zoned)))
             }
-            (DataType::Timestamp { tz: None }, zoned @ DataType::Timestamp { tz: Some(_) }) => {
+            (DataType::Timestamp { tz: None, .. }, zoned @ DataType::Timestamp { tz: Some(_), .. }) => {
                 (a.cast(to_pl(&zoned)), b)
             }
             _ => (a, b),
@@ -406,6 +406,7 @@ impl Tx<'_> {
             // an unsigned 64-bit hash, brought into the range of an int64
             Hash => (x.hash(0, 0, 0, 0) % pl::lit(1u64 << 63)).cast(pl::DataType::Int64),
             TypeOf | HexDigest | HashBytes => return unsupported(format!("{f:?}")),
+            NonNullable => x,
             BitwiseAnd => x.cast(t.clone()).and(a[1].clone().cast(t)),
             BitwiseOr => x.cast(t.clone()).or(a[1].clone().cast(t)),
             BitwiseXor => x.cast(t.clone()).xor(a[1].clone().cast(t)),

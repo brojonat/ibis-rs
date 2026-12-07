@@ -14,7 +14,7 @@ use super::{Case, NO_NESTED, c, table};
 
 pub fn register(v: &mut Vec<Case>) {
     use DataType as T;
-    let ts = || T::Timestamp { tz: None };
+    let ts = || T::Timestamp { tz: None, scale: 6 };
 
     for (col, raw) in [("double_col", 0.0), ("double_col", 10.1), ("float_col", 1.1), ("float_col", 2.2)] {
         v.push(table(&format!("test_floating_scalar_parameter[{col}-{raw:?}]"), move |t| {
@@ -65,7 +65,7 @@ pub fn register(v: &mut Vec<Case>) {
     );
 
     // the Ibis test compares whole rows; the ids say which rows are kept
-    let moment = |s: &str| lit(s).cast(T::Timestamp { tz: None });
+    let moment = |s: &str| lit(s).cast(T::Timestamp { tz: None, scale: 6 });
     let scalars: [(&str, T, &str, Expr); 7] = [
         ("string", T::String, "string_col", lit("0")),
         ("int", T::Int64, "int_col", lit(0)),

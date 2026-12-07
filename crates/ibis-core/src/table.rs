@@ -777,7 +777,12 @@ impl Table {
         let fields =
             exprs.iter().map(|(n, e)| Ok(Field::new(n, e.dtype(self.schema())?))).collect::<Result<Vec<_>>>()?;
         check_unique(&fields)?;
-        Ok(self.wrap(RelOp::Project { input: self.rel.clone(), exprs }, Schema::new(fields)))
+        // every field is nullable (`wrap`), but one said not to be (`Expr::non_nullable`)
+        let said: Vec<bool> = exprs.iter().map(|(_, e)| e.is_non_nullable()).collect();
+        let Table { rel } = self.wrap(RelOp::Project { input: self.rel.clone(), exprs }, Schema::new(fields));
+        let mut rel = Arc::unwrap_or_clone(rel);
+        rel.schema.fields.iter_mut().zip(said).for_each(|(field, said)| field.nullable = !said);
+        Ok(Table::from_arc(Arc::new(rel)))
     }
 
     /// Output exactly these columns/expressions. `&str` items are column names.

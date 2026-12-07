@@ -543,11 +543,10 @@ fn check_schema(case: &Case, fx: &Fx, meta: &Json) -> Outcome {
     let strs = |k: &str| -> Vec<String> {
         meta[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
     };
-    // Ibis timestamps carry a scale ("timestamp(6)"); ours don't yet.
-    let unscaled = |t: String| match t.strip_prefix("timestamp(") {
-        Some(rest) if rest.len() == 2 && rest.ends_with(')') => "timestamp".to_string(),
-        _ => t,
-    };
+    // Ibis writes a timestamp of microseconds "timestamp(6)" where it knows
+    // the scale and "timestamp" where it does not; here 6 is the scale
+    // unless another is asked for, and is not written.
+    let unscaled = |t: String| if t == "timestamp(6)" { "timestamp".to_string() } else { t };
     // nor nullability: Ibis writes a type that cannot be NULL as `!int64`
     let nullable = |t: String| t.replace('!', "");
     let want: Vec<(String, String)> =

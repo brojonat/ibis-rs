@@ -213,7 +213,7 @@ fn parse_type(name: &str) -> DataType {
         "Float32" => DataType::Float32,
         "Float64" => DataType::Float64,
         "Date" | "Date32" => DataType::Date,
-        "DateTime" | "DateTime64" => DataType::Timestamp { tz: None },
+        "DateTime" | "DateTime64" => DataType::Timestamp { tz: None, scale: 6 },
         "Nothing" => DataType::Null,
         _ => {
             if let Some(a) = args("Decimal(")
@@ -224,7 +224,7 @@ fn parse_type(name: &str) -> DataType {
             }
             if let Some(a) = args("DateTime64(").or_else(|| args("DateTime(")) {
                 let tz = a.iter().find(|x| x.starts_with('\'')).map(|x| x.trim_matches('\'').to_string());
-                return DataType::Timestamp { tz };
+                return DataType::Timestamp { tz, scale: 6 };
             }
             let inner = |prefix: &str| name.strip_prefix(prefix).and_then(|s| s.strip_suffix(')'));
             if let Some(item) = inner("Array(") {

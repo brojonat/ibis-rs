@@ -67,8 +67,8 @@ impl Dialect for TrinoDialect {
             DataType::UInt32 => "BIGINT".into(),
             DataType::UInt64 => "DECIMAL(20, 0)".into(),
             DataType::Binary => "VARBINARY".into(),
-            DataType::Timestamp { tz: None } => "TIMESTAMP(6)".into(),
-            DataType::Timestamp { tz: Some(_) } => "TIMESTAMP(6) WITH TIME ZONE".into(),
+            DataType::Timestamp { tz: None, scale } => format!("TIMESTAMP({scale})"),
+            DataType::Timestamp { tz: Some(_), scale } => format!("TIMESTAMP({scale}) WITH TIME ZONE"),
             // a TIME alone keeps milliseconds
             DataType::Time => "TIME(6)".into(),
             t => ibis_sql::default_type_name("trino", t)?,

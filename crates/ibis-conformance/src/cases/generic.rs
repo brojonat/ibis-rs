@@ -447,7 +447,7 @@ pub fn register(v: &mut Vec<Case>) {
         ("int64", DataType::Int64),
         ("float32", DataType::Float32),
         ("float64", DataType::Float64),
-        ("timestamp", DataType::Timestamp { tz: None }),
+        ("timestamp", DataType::Timestamp { tz: None, scale: 6 }),
         ("date", DataType::Date),
     ];
     for (id, dtype) in na {

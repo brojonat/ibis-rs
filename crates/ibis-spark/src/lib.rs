@@ -69,9 +69,9 @@ fn parse_type(name: &str) -> DataType {
         "date" => DataType::Date,
         "binary" => DataType::Binary,
         "void" | "null" => DataType::Null,
-        "timestamp_ntz" => DataType::Timestamp { tz: None },
+        "timestamp_ntz" => DataType::Timestamp { tz: None, scale: 6 },
         "timestamp" | "timestamp_ltz" | "timestamp with local time zone" => {
-            DataType::Timestamp { tz: Some("UTC".into()) }
+            DataType::Timestamp { tz: Some("UTC".into()), scale: 6 }
         }
         _ => {
             if let Some(args) = name.strip_prefix("decimal(").and_then(|s| s.strip_suffix(')'))

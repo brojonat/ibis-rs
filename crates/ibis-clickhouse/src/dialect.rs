@@ -116,8 +116,8 @@ impl Dialect for ClickHouseDialect {
             DataType::Json => return unsupported("JSON"),
             // Date only reaches back to 1970
             DataType::Date => "Date32".into(),
-            DataType::Timestamp { tz: None } => "DateTime64(6)".into(),
-            DataType::Timestamp { tz: Some(tz) } => format!("DateTime64(6, {})", quote_str(tz)),
+            DataType::Timestamp { tz: None, .. } => "DateTime64(6)".into(),
+            DataType::Timestamp { tz: Some(tz), .. } => format!("DateTime64(6, {})", quote_str(tz)),
             DataType::Array(_) | DataType::Struct(_) | DataType::Map(..) => unreachable!("named above"),
             DataType::Time => return unsupported("a time of day"),
             // an interval is the count of its unit
@@ -190,7 +190,7 @@ impl Dialect for ClickHouseDialect {
                 let parsed = format!("parseDateTimeOrNull({}, {})", a(0)?, quote_str(&format_datetime_pattern(fmt)?));
                 return match f {
                     Func::StringToDate => cast(parsed, DataType::Date),
-                    _ => cast(parsed, DataType::Timestamp { tz: None }),
+                    _ => cast(parsed, DataType::Timestamp { tz: None, scale: 6 }),
                 };
             }
             Func::IsoYear => return int(format!("toISOYear({})", a(0)?)),

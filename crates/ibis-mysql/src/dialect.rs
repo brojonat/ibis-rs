@@ -49,8 +49,8 @@ impl Dialect for MySqlDialect {
             // no UUID type: the 36 characters of one
             DataType::Uuid => "CHAR(36)".into(),
             // DATETIME is the zone-less type; TIMESTAMP is stored in UTC
-            DataType::Timestamp { tz: None } => "DATETIME(6)".into(),
-            DataType::Timestamp { tz: Some(_) } => "TIMESTAMP(6)".into(),
+            DataType::Timestamp { tz: None, .. } => "DATETIME(6)".into(),
+            DataType::Timestamp { tz: Some(_), .. } => "TIMESTAMP(6)".into(),
             // without a precision a TIME drops the fraction of a second
             DataType::Time => "TIME(6)".into(),
             t => ibis_sql::default_type_name("mysql", t)?,

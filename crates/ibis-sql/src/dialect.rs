@@ -354,8 +354,8 @@ pub fn default_type_name(backend: &str, t: &DataType) -> Result<String> {
         Json => "JSON".into(),
         Date => "DATE".into(),
         Time => "TIME".into(),
-        Timestamp { tz: None } => "TIMESTAMP".into(),
-        Timestamp { tz: Some(_) } => {
+        Timestamp { tz: None, .. } => "TIMESTAMP".into(),
+        Timestamp { tz: Some(_), .. } => {
             return Err(ibis_core::Error::Unsupported { backend: backend.into(), op: "timestamp with tz".into() });
         }
         // an interval is the count of its unit

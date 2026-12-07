@@ -77,7 +77,7 @@ impl Dialect for PostgresDialect {
             DataType::String | DataType::MacAddr | DataType::Inet => "TEXT".into(),
             DataType::Binary => "BYTEA".into(),
             DataType::Json => "JSONB".into(),
-            DataType::Timestamp { tz: Some(_) } => "TIMESTAMPTZ".into(),
+            DataType::Timestamp { tz: Some(_), .. } => "TIMESTAMPTZ".into(),
             t => ibis_sql::default_type_name("postgres", t)?,
         })
     }
@@ -486,8 +486,8 @@ fn parse_type(name: &str, precision: Option<i32>, scale: Option<i32>) -> DataTyp
         },
         "date" => DataType::Date,
         "time without time zone" => DataType::Time,
-        "timestamp without time zone" => DataType::Timestamp { tz: None },
-        "timestamp with time zone" => DataType::Timestamp { tz: Some("UTC".into()) },
+        "timestamp without time zone" => DataType::Timestamp { tz: None, scale: 6 },
+        "timestamp with time zone" => DataType::Timestamp { tz: Some("UTC".into()), scale: 6 },
         "bytea" => DataType::Binary,
         "uuid" => DataType::Uuid,
         // one that `create_table` did not make a struct or a map of

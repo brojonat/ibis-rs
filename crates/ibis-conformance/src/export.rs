@@ -124,6 +124,20 @@ fn files() -> Vec<ClientCase> {
             check_same("out.parquet", all_rows(&read_parquet(&out)?)?, rows(b, t)?)
         })
     }));
+    // A column cast to a type that is not nullable (Ibis's `"!string"`) is
+    // NOT NULL in the expression's schema and in the Arrow data of its result.
+    v.push(test("test_cast_non_null", |b, _| {
+        let ids = Table::from_rows(&["id"], &[vec![Value::from("my_id")]])?;
+        let new_ids = ids.select([col("id").cast(DataType::String).non_nullable().name("id")])?;
+        check(!new_ids.schema().fields[0].nullable, || "the expression's column is nullable".to_string())?;
+        let batches = b.execute(&new_ids)?;
+        let nullable = batches.iter().any(|batch| batch.schema().field(0).is_nullable());
+        check(!nullable && !batches.is_empty(), || {
+            format!("the result's column is nullable ({} batches)", batches.len())
+        })?;
+        let got = all_rows(&batches)?;
+        check(got == [[Value::from("my_id")]], || format!("want one row of my_id, got {got:?}"))
+    }));
     // A directory for each year, named for it, and the same rows read back
     // from them with the year a column again. The engine writes and reads
     // them: DuckDB alone here, as in Ibis.
@@ -415,7 +429,7 @@ pub(crate) fn cases() -> Vec<ClientCase> {
     );
     v.push(test("test_arrow_timestamp_with_time_zone", |b, target| {
         let t = &target.fx.alltypes;
-        let zoned = col("timestamp_col").cast(DataType::Timestamp { tz: Some("UTC".into()) });
+        let zoned = col("timestamp_col").cast(DataType::Timestamp { tz: Some("UTC".into()), scale: 6 });
         let batches = b.execute(&t.select([zoned.name("tz"), col("timestamp_col").name("no_tz")])?.limit(1, 0))?;
         let want = [
             Arrow::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),

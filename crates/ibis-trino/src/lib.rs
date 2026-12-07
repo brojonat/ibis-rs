@@ -153,8 +153,13 @@ fn parse_type(name: &str) -> DataType {
             {
                 return DataType::Decimal { precision, scale };
             }
-            if name.starts_with("timestamp") {
-                return DataType::Timestamp { tz: name.ends_with("with time zone").then(|| "UTC".to_string()) };
+            if let Some(rest) = name.strip_prefix("timestamp") {
+                // `timestamp(3)`, `timestamp(3) with time zone`; the digits are 3 where none are said
+                let digits = rest.strip_prefix('(').and_then(|r| r.split_once(')')).and_then(|(p, _)| p.parse().ok());
+                return DataType::Timestamp {
+                    tz: name.ends_with("with time zone").then(|| "UTC".to_string()),
+                    scale: digits.unwrap_or(3),
+                };
             }
             DataType::String
         }

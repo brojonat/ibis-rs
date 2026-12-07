@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,568 Ibis tests (1,223 expression cases, 345 procedures) + 22 TPC-H queries + 99 TPC-DS queries on DuckDB. DuckDB 1,547, Trino 1,513, Postgres 1,506, Spark 1,488, Polars 1,465, ClickHouse 1,428, SQLite 1,113, Impala 1,070, MySQL 1,055; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,571 Ibis tests (1,223 expression cases, 348 procedures) + 22 TPC-H queries + 99 TPC-DS queries on DuckDB. DuckDB 1,549, Trino 1,515, Postgres 1,507, Spark 1,489, Polars 1,466, ClickHouse 1,429, SQLite 1,114, Impala 1,071, MySQL 1,056; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: all 1,667 applicable test ids have a port (539 more are marked not applicable, each with its reason in `conformance/not_applicable.json`). What is left is in the expected failures: a port that fails on a backend, marked, is still a gap there; per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -32,7 +32,7 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
 - [x] Polars: arrays, structs and maps (all 311 cases), unnest, collect, views. Lists, structs, and maps as lists of `{key, value}` structs; `crates/ibis-polars/src/nested.rs` has the split between Polars expressions and the row-by-row fallback
 
 ## Next: parity
-- [ ] test_temporal tier 2 (1 id left of 163 applicable: `test_timestamp_precision_output[ns]`, which needs a timestamp finer than a microsecond, so a scale in `DataType::Timestamp`)
+- [x] test_temporal: all 163 applicable ids. `test_timestamp_precision_output[ns]` passes on DuckDB, whose `TIMESTAMP_NS` comes back as Arrow nanoseconds untouched; on ClickHouse and Polars, where Ibis passes, the result is built from values, which hold microseconds
   - [x] Intervals: `DataType::Interval`, `interval(n, unit)`, `as_interval`, a timestamp or a date moved by one (35 ids)
   - [x] Intervals as values: the count of the unit in SQL, an Arrow duration in a result (`test_temporal_binop[timestamp-subtract-timestamp]`, `[date-subtract-date]`, `test_interval_literal`: 3 ids)
   - [ ] An interval column an engine stores as its own type (Postgres `interval`, DuckDB `INTERVAL`) is not read: `Backend::table` and results know intervals only as the counts ibis-rs writes. Comparisons of intervals and a `time` moved by one are not there either, and a difference of timestamps cannot yet be what a date is moved by (`ts + (a - b)`: `Expr::shifts` has no types to tell it from a difference of intervals)
@@ -42,7 +42,7 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
   - [x] `bucket` (7 ids); strings to timestamps and dates by a C pattern (2 ids; the two ids that pass Java's pattern through are not applicable)
   - [ ] `bucket` of months and years (no fixed width: needs calendar arithmetic)
   - [ ] The `time` type: `test_delta[time]`, `test_string_as_time`, `test_time_literal`, `test_extract_time_from_timestamp`
-  - [ ] A timestamp finer than a microsecond: `test_timestamp_truncate[ns-ns]`, `test_timestamp_precision_output[ns]`
+  - [ ] A `Value` for a timestamp finer than a microsecond (`Value::Timestamp` is microseconds: nanoseconds do not fit the years an i64 of them covers, 1677 to 2262, which tests of large dates leave): ClickHouse (`DateTime64(9)`), Polars (`Datetime(ns)`), `batch_to_rows`, and `test_timestamp_truncate[ns-ns]`, whose golden is the column itself
   - [x] Time zones as part of the type (casts, comparisons, results), `now` and `today` (18 ids)
   - [ ] The wall clock of a zone other than UTC on the SQL backends (`AT TIME ZONE` and its relatives): fields, dates, formats, a cast back to no zone. Today `Unsupported`
   - [ ] Reading a column that the engine stores with a zone (`timestamptz`): not looked at
@@ -100,15 +100,14 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
   - [x] `test_catalog_consistency`: `current_catalog` is among `list_catalogs`
-- [ ] test_export: 42 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
+- [x] test_export: all 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
   - [x] `test_roundtrip_partitioned_parquet`: `Backend::to_parquet_partitioned(table, dir, by)`, on DuckDB only as in Ibis (`COPY ... (PARTITION_BY ...)`); DuckDB's `read_parquet` with a pattern reads the directories back, the partition a column again
   - [ ] `to_parquet_partitioned` for the other backends: ibis-core's writer could write the directories from Arrow, but its reader does not put the partition back as a column
   - [ ] The writers take what `execute` returned, so a whole result is in memory first. DuckDB could write its own files (`COPY (query) TO`), and a streaming `execute` would let the others write batch by batch
   - [x] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `Backend::execute_chunked(table, max_rows)` cuts the result into batches of at most that many rows. It bounds a batch, not memory: the whole result is fetched first
   - [ ] A streaming `execute` (an iterator of batches the engine is read for as they are asked): DuckDB, Postgres and the HTTP clients can all page; `execute_chunked` and the file writers would then hold one batch at a time
-  - [ ] `test_cast_non_null` (a cast to a type that is not nullable, `"!string"`, makes the result's field `NOT NULL`): here every field of a derived relation is nullable, and `DataType` carries no nullability
+  - [x] `test_cast_non_null`: `Expr::non_nullable()` marks a selected column `NOT NULL` in the expression's schema and in the Arrow data of its result (Ibis's cast to `"!string"`). The next operation on the table makes no promise again, and nothing is checked in the engine
   - [x] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits is Arrow's `Decimal256` (Postgres, ClickHouse, SQLite)
-  - [ ] `test_cast_non_null`: a cast to a type that takes no NULL (`"!string"`); nullability is a property of a stored column in ibis-rs
   - [ ] ibis-spark: load a column of the null type (`VOID`: the loader casts what it inserts, and nothing casts to `VOID`)
   - [ ] `to_delta` only creates a table (Ibis passes `mode=` on to append or overwrite); `deltalake-core` is on arrow 59, so batches are copied across as an IPC stream. Drop the copy when it moves to the workspace's arrow
 - [x] test_io: all 12 ids, as procedures (`crates/ibis-conformance/src/io.rs`). `Backend::read_parquet`, `read_csv`, `read_json`, `read_delta`: views over DuckDB's own readers; on the other backends the Arrow crates, into a table (with a name) or a table in memory (without)
@@ -141,7 +140,8 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
   - [x] Slice 1, the rest: test_insert_using_col_name_not_position (3), test_overwrite (`Backend::create_table_from`), views on Polars
   - [x] Slice 2: `Backend::create_table_with` with `CreateOptions { overwrite, temp }` (now the one method a backend implements to create a table), `NOT NULL` columns written and read back, `upsert`/`upsert_from` (`MERGE INTO`: DuckDB and Postgres), `Backend::sql` (`RelOp::Sql`). 18 ids ported; 43 of test_client's 83 applicable ids are still missing
   - [x] test_insert_into_table_missing_columns: `insert` and `insert_from` fill only the columns given (the loaders name them: `Target::partial`), and `Backend::execute_statement` runs the test's DDL
-  - [ ] test_create_table_timestamp (needs the timestamp scale; applies to Trino only)
+  - [x] test_create_table_timestamp: `DataType::Timestamp` has a `scale` (the digits of a second; 6 unless asked), and Trino creates and reports `TIMESTAMP(p)`. Trino only, as in Ibis
+  - [ ] The scale in the other engines' DDL: Postgres `TIMESTAMP(p)` to 6, MySQL `DATETIME(p)` to 6, ClickHouse `DateTime64(p)` to 9, DuckDB `TIMESTAMP_S`/`_MS`/`_NS`; and reading it back from each. Today they create their ordinary timestamp and report scale 6
   - [ ] `insert` of some columns on Polars: there are no defaults there, and the columns left out would be NULL
   - [x] `con.sql` on Polars, through `polars-sql` (the Polars project's own crate, the `sql` feature of `polars`)
   - [ ] `upsert` where there is no `MERGE`: MySQL (`INSERT ... ON DUPLICATE KEY UPDATE`) and SQLite (`ON CONFLICT DO UPDATE`) have their own forms, both needing a unique index on the column; Ibis does not use them either
@@ -171,7 +171,7 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
   - [ ] `cross_join` on Polars (it is an inner join on `TRUE` in the IR; the Polars planner takes equalities)
   - [ ] A common table expression for a relation read several times: query 4 writes its three-way union out six times
 - [ ] `GroupedTable.order_by().mutate()`
-- [ ] Timestamp scale in `DataType` (the schema check normalizes `timestamp(6)` away today)
+- [x] Timestamp scale in `DataType` (`Timestamp { tz, scale }`; scale 6 is written `timestamp`, as before)
 - [ ] SQLite `least`/`greatest`: scalar MIN/MAX return NULL if any argument is NULL; Ibis skips NULLs
 - [ ] Float literals are read as DECIMAL by DuckDB and NUMERIC by Postgres; emit typed literals
 - [ ] Ordering is lost through a wrap when the sort column is dropped or a LIMIT sits between
@@ -181,7 +181,7 @@ Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per modu
 
 One compose service + one crate each; start in `EXPERIMENTAL` (README: "Adding things").
 - [ ] Assess which backend should be the default of `ibis-rs`: Polars (today) or DuckDB. What to weigh, with numbers where there are any:
-  - parity: DuckDB passes 1,547 of the 1,568 ported Ibis tests and all 99 TPC-DS queries; Polars 1,465, with no databases, no `random()`/`uuid()`, no range frames and no SQL text for an expression. Ibis's own default is DuckDB
+  - parity: DuckDB passes 1,549 of the 1,571 ported Ibis tests and all 99 TPC-DS queries; Polars 1,466, with no databases, no `random()`/`uuid()`, no range frames and no SQL text for an expression. Ibis's own default is DuckDB
   - TPC-DS on Polars, tried by hand on 2026-12-07 (sf=0.45, tables loaded from parquet, each group of queries under a 6 GB cap): 83 of the 90 that have no `ROLLUP` match (78 at first; the other five differed in the last digit of a mean of decimals until ibis-polars held decimals as decimals), 6 are `Unsupported` (16, 32, 35, 41, 94: correlated subqueries; 49: a range frame), and query 72 runs out of memory (it joins catalog_sales to inventory on the item alone before anything filters either, and Polars joins in the order written; DuckDB reorders). Loading the 24 tables takes about 10 s and 1.3 GB; the queries peak at 5.6 GB (query 4, which reads a three-way union six times)
   - build: bundled DuckDB compiles from source (10+ minutes, a C++ toolchain); `duckdb-linked` builds in seconds but needs `libduckdb` at run time; Polars is Rust only (about 5 minutes)
   - what a default is for: `connect("polars://")` with nothing installed, against the project's own line of "SQLite locally, Postgres later" (is the right default the one with the fewest surprises, or the one that builds everywhere?)

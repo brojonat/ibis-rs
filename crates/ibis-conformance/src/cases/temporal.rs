@@ -136,7 +136,7 @@ pub fn register(v: &mut Vec<Case>) {
 
 /// A timestamp given a time zone: the same moment, with the zone in its type.
 fn zones(v: &mut Vec<Case>) {
-    let utc = || DataType::Timestamp { tz: Some("UTC".into()) };
+    let utc = || DataType::Timestamp { tz: Some("UTC".into()), scale: 6 };
     let midnight = ibis_core::convert::parse_timestamp("2010-03-02 00:00:00").expect("a timestamp");
 
     type Compare = fn(Expr, Expr) -> Expr;
@@ -162,7 +162,7 @@ fn zones(v: &mut Vec<Case>) {
     for (id, zone) in [("name", "Europe/London"), ("iso", "PST8PDT")] {
         v.push(scalar(&format!("test_timestamp_with_timezone_literal[{id}]"), move || {
             let moment = timestamp_from_ymdhms([2022, 2, 4, 16, 20, 0].map(lit));
-            Ok(moment.cast(DataType::Timestamp { tz: Some(zone.into()) }))
+            Ok(moment.cast(DataType::Timestamp { tz: Some(zone.into()), scale: 6 }))
         }));
     }
 }
@@ -195,7 +195,7 @@ fn buckets_and_formats(v: &mut Vec<Case>) {
 
 /// ISO years, numbers as timestamps, literals far from now, deltas.
 fn epochs_and_edges(v: &mut Vec<Case>) {
-    let naive = || DataType::Timestamp { tz: None };
+    let naive = || DataType::Timestamp { tz: None, scale: 6 };
 
     v.push(column("test_extract_iso_year[timestamp]", |_| Ok(c("timestamp_col").iso_year())));
     v.push(column("test_extract_iso_year[date]", |_| Ok(c("timestamp_col").date().iso_year())));
@@ -209,7 +209,7 @@ fn epochs_and_edges(v: &mut Vec<Case>) {
     v.push(table("test_integer_cast_to_timestamp_scalar", move |t| {
         t.aggregate([c("int_col").min().cast(naive()).name("tmp")])
     }));
-    // the ids are Ibis's types; a timestamp here has one precision, the microsecond
+    // the ids are Ibis's types
     for dtype in ["timestamp", "timestamp(1)", "timestamp(3)", "timestamp(6)"] {
         v.push(scalar(&format!("test_subsecond_cast_to_timestamp[{dtype}]"), move || {
             Ok(lit("1699109238.5").cast(DataType::Float64).cast(dtype.parse()?))
@@ -243,8 +243,10 @@ fn epochs_and_edges(v: &mut Vec<Case>) {
 
     v.push(scalar("test_big_timestamp", || Ok(timestamp("2419-10-11 10:10:25"))));
     v.push(scalar("test_large_timestamp", || Ok(timestamp("4567-01-01 00:00:00"))));
-    for (id, text) in [("ms", "2023-01-07 13:20:05.561"), ("us", "2023-01-07 13:20:05.561021")] {
-        v.push(scalar(&format!("test_timestamp_precision_output[{id}]"), move || Ok(lit(text).cast(naive()))));
+    for (id, text, scale) in [("ms", "2023-01-07 13:20:05.561", 3), ("us", "2023-01-07 13:20:05.561021", 6)] {
+        v.push(scalar(&format!("test_timestamp_precision_output[{id}]"), move || {
+            Ok(lit(text).cast(DataType::Timestamp { tz: None, scale }))
+        }));
     }
 
     // Ibis's test builds the literal from a string and from a Python date

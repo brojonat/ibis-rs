@@ -8,7 +8,8 @@ use arrow_array::builder::{
     BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, Decimal256Builder, DurationMicrosecondBuilder,
     DurationMillisecondBuilder, DurationNanosecondBuilder, DurationSecondBuilder, Float32Builder, Float64Builder,
     Int8Builder, Int16Builder, Int32Builder, Int64Builder, IntervalYearMonthBuilder, StringBuilder,
-    Time64MicrosecondBuilder, TimestampMicrosecondBuilder, UInt8Builder, UInt16Builder, UInt32Builder, UInt64Builder,
+    Time64MicrosecondBuilder, TimestampMicrosecondBuilder, TimestampNanosecondBuilder, UInt8Builder, UInt16Builder,
+    UInt32Builder, UInt64Builder,
 };
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
@@ -215,7 +216,12 @@ pub fn build_array(dtype: &DataType, vals: &[Value]) -> Result<ArrayRef> {
         }),
         DataType::Date => build!(Date32Builder, as_date),
         DataType::Time => build!(Time64MicrosecondBuilder, as_time),
-        DataType::Timestamp { tz } => {
+        // finer than a microsecond, the column is nanoseconds; a value holds microseconds all the same
+        DataType::Timestamp { tz, scale } if *scale > DataType::TIMESTAMP_SCALE => {
+            let a = build!(TimestampNanosecondBuilder, |v| as_ts(v).and_then(|micros| micros.checked_mul(1_000)));
+            Arc::new(a.as_primitive::<TimestampNanosecondType>().clone().with_timezone_opt(tz.clone()))
+        }
+        DataType::Timestamp { tz, .. } => {
             let a = build!(TimestampMicrosecondBuilder, as_ts);
             Arc::new(a.as_primitive::<TimestampMicrosecondType>().clone().with_timezone_opt(tz.clone()))
         }

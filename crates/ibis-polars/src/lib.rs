@@ -87,7 +87,7 @@ pub(crate) fn to_pl(t: &DataType) -> pl::DataType {
         DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet | DataType::Json => P::String,
         DataType::Binary => P::Binary,
         DataType::Date => P::Date,
-        DataType::Timestamp { tz } => P::Datetime(
+        DataType::Timestamp { tz, .. } => P::Datetime(
             pl::TimeUnit::Microseconds,
             tz.as_deref().and_then(|z| pl::TimeZone::opt_try_new(Some(z)).ok().flatten()),
         ),
@@ -123,7 +123,7 @@ fn from_pl(t: &pl::DataType) -> Result<DataType> {
         P::Binary => DataType::Binary,
         P::Date => DataType::Date,
         P::Time => DataType::Time,
-        P::Datetime(_, tz) => DataType::Timestamp { tz: tz.as_ref().map(|z| z.to_string()) },
+        P::Datetime(_, tz) => DataType::Timestamp { tz: tz.as_ref().map(|z| z.to_string()), scale: 6 },
         P::List(item) => DataType::array(from_pl(item)?),
         P::Struct(fields) => DataType::Struct(
             fields.iter().map(|f| Ok((f.name().to_string(), from_pl(f.dtype())?))).collect::<Result<_>>()?,
@@ -459,7 +459,13 @@ impl Backend for Polars {
         options: CreateOptions,
     ) -> Result<()> {
         let mut schema = schema.clone();
-        schema.fields.iter_mut().for_each(|f| f.nullable = true);
+        for field in &mut schema.fields {
+            field.nullable = true;
+            // a column of timestamps is microseconds here, whatever digits were asked for
+            if let DataType::Timestamp { scale, .. } = &mut field.dtype {
+                *scale = DataType::TIMESTAMP_SCALE;
+            }
+        }
         let df = frame(&schema, &conform_to(data, &schema)?)?;
         let mut tables = self.tables.lock().unwrap();
         if !options.overwrite && tables.contains_key(name) {

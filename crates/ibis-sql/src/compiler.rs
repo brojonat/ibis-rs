@@ -711,7 +711,7 @@ impl ExprCompiler<'_> {
             // the zone in the type: giving a timestamp a zone, or another
             // one, changes the type and not the value. Taking the zone away
             // would give the wall clock there, which only UTC's is.
-            Expr::Cast(e, DataType::Timestamp { tz }) if matches!(self.dtype(e)?, DataType::Timestamp { .. }) => {
+            Expr::Cast(e, DataType::Timestamp { tz, .. }) if matches!(self.dtype(e)?, DataType::Timestamp { .. }) => {
                 match (self.dtype(e)?.foreign_zone(), tz) {
                     (Some(zone), None) => {
                         return unsupported(d, format!("the wall clock of a timestamp in {zone}: it is kept in UTC"));
@@ -1332,6 +1332,8 @@ impl ExprCompiler<'_> {
             // HASH is unsigned: the same 64 bits, read as signed
             Hash => format!("CAST(CAST(HASH({x}) AS BIT) AS BIGINT)"),
             HexDigest => format!("SHA256({x})"),
+            // a statement about the column, not an operation on it
+            NonNullable => x,
             // the digits of the digest, as the bytes they spell
             HashBytes => format!("UNHEX({})", self.sql(&Expr::Func(Func::HexDigest, args.to_vec()))?),
             IsInf => format!("ISINF({x})"),

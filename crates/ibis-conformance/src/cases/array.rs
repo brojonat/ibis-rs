@@ -304,7 +304,7 @@ fn zips_and_ranges(v: &mut Vec<Case>) {
     // `range` over timestamps: a day of hours, forward and back, with and
     // without a zone; and a step of no time, which gives no timestamps
     let moment = |text: &str, utc: bool| match utc {
-        true => timestamp(text).cast(DataType::Timestamp { tz: Some("UTC".into()) }),
+        true => timestamp(text).cast(DataType::Timestamp { tz: Some("UTC".into()), scale: 6 }),
         false => timestamp(text),
     };
     let (first, second) = ("2017-01-01 00:00:00", "2017-01-02 00:00:00");

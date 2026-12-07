@@ -503,6 +503,22 @@ pub fn all() -> Vec<ClientCase> {
         })
         .notimpl(&["polars", "impala"]),
     );
+    // Ten columns of timestamps, to no digit of a second up to nine, come
+    // back with the digits they were created with. Trino alone keeps
+    // them, here as in Ibis.
+    v.push(
+        case("test_create_table_timestamp", |b, _| {
+            let t = Temp::table(b);
+            let column = |scale: u8| {
+                ibis_core::Field::new(char::from(b'a' + scale).to_string(), DataType::Timestamp { tz: None, scale })
+            };
+            let schema = Schema::new((0..10).map(column).collect());
+            b.create_table_with(&t.name, &schema, &[], CreateOptions::REPLACE)?;
+            let (got, want) = (described(b.table(&t.name)?.schema()), described(&schema));
+            check(got == want, || format!("created {want:?}, read back {got:?}"))
+        })
+        .notimpl(&["clickhouse", "duckdb", "impala", "mysql", "polars", "postgres", "spark", "sqlite"]),
+    );
     v.push(case("test_overwrite", |b, _| {
         let (x, y) = (Temp::table(b), Temp::table(b));
         let count = |t: &Table| -> Result<usize> { Ok(b.execute(t)?.iter().map(|batch| batch.num_rows()).sum()) };

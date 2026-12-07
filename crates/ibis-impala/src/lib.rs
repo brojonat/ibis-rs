@@ -66,7 +66,7 @@ fn parse_type(name: &str) -> DataType {
         "date" => DataType::Date,
         "binary" => DataType::Binary,
         "null" => DataType::Null,
-        "timestamp" => DataType::Timestamp { tz: None },
+        "timestamp" => DataType::Timestamp { tz: None, scale: 6 },
         _ => {
             if let Some(args) = name.strip_prefix("decimal(").and_then(|s| s.strip_suffix(')'))
                 && let Some((p, s)) = args.split_once(',')

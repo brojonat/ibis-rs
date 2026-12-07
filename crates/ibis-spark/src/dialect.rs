@@ -90,8 +90,8 @@ impl Dialect for SparkDialect {
             DataType::Float32 => "FLOAT".into(),
             DataType::String | DataType::Uuid | DataType::MacAddr | DataType::Inet | DataType::Json => "STRING".into(),
             DataType::Binary => "BINARY".into(),
-            DataType::Timestamp { tz: None } => "TIMESTAMP_NTZ".into(),
-            DataType::Timestamp { tz: Some(_) } => "TIMESTAMP".into(),
+            DataType::Timestamp { tz: None, .. } => "TIMESTAMP_NTZ".into(),
+            DataType::Timestamp { tz: Some(_), .. } => "TIMESTAMP".into(),
             // the Thrift server answers UNSUPPORTED_TIME_TYPE
             DataType::Time => return unsupported("a time of day"),
             t => ibis_sql::default_type_name("spark", t)?,
@@ -105,7 +105,7 @@ impl Dialect for SparkDialect {
             // with an exponent it is a DOUBLE; `1.5` would be an exact DECIMAL
             Value::Float(f) if f.is_finite() => Some(format!("{f:E}")),
             Value::Binary(b) => Some(format!("X'{}'", b.iter().map(|byte| format!("{byte:02X}")).collect::<String>())),
-            Value::Timestamp(us) if matches!(t, DataType::Timestamp { tz: None }) => {
+            Value::Timestamp(us) if matches!(t, DataType::Timestamp { tz: None, .. }) => {
                 Some(format!("TIMESTAMP_NTZ '{}'", format_timestamp(*us)))
             }
             _ => None,

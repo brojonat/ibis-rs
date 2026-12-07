@@ -139,9 +139,14 @@ pub enum DataType {
     Date,
     /// A time of day (Ibis `time`): microseconds since midnight.
     Time,
-    /// Timestamp without (or with) a time zone. Values are microseconds.
+    /// Timestamp without (or with) a time zone, to `scale` digits of a
+    /// second (Ibis `timestamp(scale)`). The scale is 6, microseconds,
+    /// unless another is asked for ([`DataType::TIMESTAMP_SCALE`]); a
+    /// `Value` holds microseconds whatever the scale, and a column of a
+    /// scale past 6 is nanoseconds in Arrow.
     Timestamp {
         tz: Option<String>,
+        scale: u8,
     },
     /// A count of units of time (Ibis `interval('D')`): what a timestamp
     /// or a date is moved by, and the difference of two of them. As a
@@ -157,6 +162,9 @@ pub enum DataType {
 }
 
 impl DataType {
+    /// The scale of a timestamp when none is asked for: microseconds.
+    pub const TIMESTAMP_SCALE: u8 = 6;
+
     /// `array<item>`
     pub fn array(item: DataType) -> DataType {
         DataType::Array(Box::new(item))
@@ -228,7 +236,7 @@ impl DataType {
     /// any of its names.
     pub fn foreign_zone(&self) -> Option<&str> {
         match self {
-            DataType::Timestamp { tz: Some(tz) } if !matches!(tz.as_str(), "UTC" | "Etc/UTC" | "Z" | "+00:00") => {
+            DataType::Timestamp { tz: Some(tz), .. } if !matches!(tz.as_str(), "UTC" | "Etc/UTC" | "Z" | "+00:00") => {
                 Some(tz)
             }
             _ => None,
@@ -329,7 +337,10 @@ impl DataType {
             String | Uuid | MacAddr | Inet | Json => ArrowType::Utf8,
             Binary => ArrowType::Binary,
             Date => ArrowType::Date32,
-            Timestamp { tz } => ArrowType::Timestamp(TimeUnit::Microsecond, tz.as_deref().map(Into::into)),
+            Timestamp { tz, scale } => {
+                let unit = if *scale > Self::TIMESTAMP_SCALE { TimeUnit::Nanosecond } else { TimeUnit::Microsecond };
+                ArrowType::Timestamp(unit, tz.as_deref().map(Into::into))
+            }
             Time => ArrowType::Time64(TimeUnit::Microsecond),
             // A length of time: a duration in the unit where Arrow has it,
             // in seconds for minutes to weeks. Months have no length, and
@@ -390,7 +401,10 @@ impl DataType {
                 TimeUnit::Microsecond => IntervalUnit::Microsecond,
                 TimeUnit::Nanosecond => IntervalUnit::Nanosecond,
             }),
-            ArrowType::Timestamp(_, tz) => Timestamp { tz: tz.as_ref().map(|s| s.to_string()) },
+            ArrowType::Timestamp(unit, tz) => Timestamp {
+                tz: tz.as_ref().map(|s| s.to_string()),
+                scale: if *unit == TimeUnit::Nanosecond { 9 } else { Self::TIMESTAMP_SCALE },
+            },
             ArrowType::List(f) | ArrowType::LargeList(f) | ArrowType::FixedSizeList(f, _) => {
                 DataType::array(DataType::from_arrow(f.data_type())?)
             }
@@ -440,8 +454,10 @@ impl fmt::Display for DataType {
             Json => "json",
             Date => "date",
             Time => "time",
-            Timestamp { tz: None } => "timestamp",
-            Timestamp { tz: Some(tz) } => return write!(f, "timestamp('{tz}')"),
+            Timestamp { tz: None, scale: Self::TIMESTAMP_SCALE } => "timestamp",
+            Timestamp { tz: None, scale } => return write!(f, "timestamp({scale})"),
+            Timestamp { tz: Some(tz), scale: Self::TIMESTAMP_SCALE } => return write!(f, "timestamp('{tz}')"),
+            Timestamp { tz: Some(tz), scale } => return write!(f, "timestamp('{tz}', {scale})"),
             Interval(unit) => return write!(f, "interval('{}')", unit.short()),
             Array(item) => return write!(f, "array<{item}>"),
             Map(key, value) => return write!(f, "map<{key}, {value}>"),
@@ -541,7 +557,7 @@ impl TypeParser<'_> {
                 Decimal { precision, scale }
             }
             "timestamp" => {
-                let mut tz = None;
+                let (mut tz, mut scale) = (None, DataType::TIMESTAMP_SCALE);
                 if self.eat("(") {
                     let t = self.rest.trim_start();
                     match t.strip_prefix('\'').and_then(|q| q.split_once('\'')) {
@@ -550,17 +566,18 @@ impl TypeParser<'_> {
                             self.rest = after;
                             // an optional scale after the zone
                             if self.eat(",") {
-                                self.number::<u8>()?;
+                                scale = self.number::<u8>()?;
                             }
                         }
                         // a scale alone, e.g. timestamp(6)
-                        None => {
-                            self.number::<u8>()?;
-                        }
+                        None => scale = self.number::<u8>()?,
                     }
                     self.expect(")")?;
                 }
-                Timestamp { tz }
+                if scale > 9 {
+                    return invalid(format!("type: a timestamp of {scale} digits of a second (9 is the most)"));
+                }
+                Timestamp { tz, scale }
             }
             "interval" => {
                 self.expect("(")?;

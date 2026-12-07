@@ -1496,3 +1496,25 @@ Other things from the same batch:
   Ibis's test states. `gen_goldens.py` cannot tell: it runs the
   expression, not the test.
 
+## A field added to a type matched in ninety places
+
+- `DataType::Timestamp` gained `scale`. rustc names every site, and the
+  two errors say which fix: E0063 (a struct built without the field)
+  wants `scale: 6`, E0027 (a pattern that does not mention it) wants
+  `..`. A script that reads `cargo check --message-format=short` and
+  patches those lines did 66 sites in six rounds (each round stops at the
+  first crate that fails). `--all-targets` does not compile doctests or
+  the README: grep for what is left.
+- A pattern that got `..` now takes every scale. That is right where the
+  scale does not matter, and wrong where a type name is written: each
+  dialect's `type_name` was read again by hand.
+- A backend that keeps the schema it was given passes a "comes back as
+  created" test without keeping anything: Polars passed
+  `test_create_table_timestamp` (an unexpected pass, which the run
+  reports as a failure) until it reported the precision it stores.
+- Trino's `timestamp` with no digits is `timestamp(3)`, not 6.
+- Nanoseconds reach a result only where nothing rebuilds it:
+  `conform_batch` hands an Arrow column through when its type is already
+  the schema's, which is DuckDB's path. Every other backend makes rows of
+  `Value`s first, and a `Value` timestamp is microseconds.
+

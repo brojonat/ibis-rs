@@ -55,6 +55,8 @@ impl Dialect for DuckDbDialect {
     fn type_name(&self, t: &ibis_core::DataType) -> Result<String> {
         match t {
             ibis_core::DataType::Null => Ok("\"NULL\"".into()),
+            // finer than a microsecond: DuckDB's one such type, nanoseconds
+            ibis_core::DataType::Timestamp { tz: None, scale } if *scale > 6 => Ok("TIMESTAMP_NS".into()),
             t => ibis_sql::GenericDialect.type_name(t),
         }
     }

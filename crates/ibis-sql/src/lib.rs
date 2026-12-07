@@ -354,8 +354,11 @@ mod tests {
     #[test]
     fn a_timestamp_is_moved_by_an_interval_one_step_at_a_time() {
         use ibis_core::IntervalUnit::*;
-        let schema =
-            Schema::of(&[("ts", DataType::Timestamp { tz: None }), ("d", DataType::Date), ("n", DataType::Int32)]);
+        let schema = Schema::of(&[
+            ("ts", DataType::Timestamp { tz: None, scale: 6 }),
+            ("d", DataType::Date),
+            ("n", DataType::Int32),
+        ]);
         let t = Table::named("e", schema);
         let one = |e: Expr| compile(&GenericDialect, &t.select([e.name("x")]).unwrap());
         // four days forward, then `n` weeks (7 days each) back
@@ -369,7 +372,7 @@ mod tests {
     #[test]
     fn an_interval_by_itself_is_the_count_of_its_unit() {
         use ibis_core::IntervalUnit::*;
-        let schema = Schema::of(&[("ts", DataType::Timestamp { tz: None }), ("d", DataType::Date)]);
+        let schema = Schema::of(&[("ts", DataType::Timestamp { tz: None, scale: 6 }), ("d", DataType::Date)]);
         let t = Table::named("e", schema);
         let q = |e: Expr| t.select([e.name("x")]).unwrap();
         let one = |e: Expr| compile(&GenericDialect, &q(e)).unwrap();
@@ -405,10 +408,10 @@ mod tests {
     #[test]
     fn a_number_cast_to_a_timestamp_counts_seconds_since_1970() {
         use ibis_core::IntervalUnit::*;
-        let schema = Schema::of(&[("ts", DataType::Timestamp { tz: None }), ("n", DataType::Int32)]);
+        let schema = Schema::of(&[("ts", DataType::Timestamp { tz: None, scale: 6 }), ("n", DataType::Int32)]);
         let t = Table::named("e", schema);
         let one = |e: Expr| compile(&GenericDialect, &t.select([e.name("x")]).unwrap()).unwrap();
-        let cast = one(col("n").cast(DataType::Timestamp { tz: None }));
+        let cast = one(col("n").cast(DataType::Timestamp { tz: None, scale: 6 }));
         assert!(cast.contains(r#"MAKE_TIMESTAMP((CAST(t0."n" AS BIGINT) * 1000000))"#), "{cast}");
         assert_eq!(cast, one(col("n").as_timestamp(Second)));
         // a delta counts whole units between the two ends cut back to the unit's start
@@ -456,8 +459,8 @@ mod tests {
 
     #[test]
     fn a_zone_is_part_of_a_timestamps_type_not_of_its_value() {
-        let t = Table::named("e", Schema::of(&[("ts", DataType::Timestamp { tz: None })]));
-        let zoned = |zone: &str| DataType::Timestamp { tz: Some(zone.into()) };
+        let t = Table::named("e", Schema::of(&[("ts", DataType::Timestamp { tz: None, scale: 6 })]));
+        let zoned = |zone: &str| DataType::Timestamp { tz: Some(zone.into()), scale: 6 };
         let one = |e: Expr| compile(&GenericDialect, &t.select([e.name("x")]).unwrap());
         // given a zone, the column is the same column: its wall clock is UTC's
         assert_eq!(one(col("ts").cast(zoned("UTC"))).unwrap(), r#"SELECT t0."ts" AS "x" FROM "e" AS t0"#);
@@ -466,7 +469,7 @@ mod tests {
         assert!(one(col("ts").cast(zoned("UTC")).hour()).is_ok());
         for wall_clock in [
             col("ts").cast(zoned("PST8PDT")).hour(),
-            col("ts").cast(zoned("PST8PDT")).cast(DataType::Timestamp { tz: None }),
+            col("ts").cast(zoned("PST8PDT")).cast(DataType::Timestamp { tz: None, scale: 6 }),
             col("ts").cast(zoned("PST8PDT")).date(),
         ] {
             let err = one(wall_clock).unwrap_err().to_string();

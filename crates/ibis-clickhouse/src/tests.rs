@@ -29,8 +29,8 @@ fn column_types() {
     assert_eq!(parse_type("Nullable(Int32)"), DataType::Int32);
     assert_eq!(parse_type("LowCardinality(Nullable(String))"), DataType::String);
     assert_eq!(parse_type("Nullable(Decimal(15, 2))"), DataType::Decimal { precision: 15, scale: 2 });
-    assert_eq!(parse_type("DateTime64(6, 'UTC')"), DataType::Timestamp { tz: Some("UTC".into()) });
-    assert_eq!(parse_type("Nullable(DateTime64(6))"), DataType::Timestamp { tz: None });
+    assert_eq!(parse_type("DateTime64(6, 'UTC')"), DataType::Timestamp { tz: Some("UTC".into()), scale: 6 });
+    assert_eq!(parse_type("Nullable(DateTime64(6))"), DataType::Timestamp { tz: None, scale: 6 });
     assert_eq!(parse_type("Date32"), DataType::Date);
 }
 

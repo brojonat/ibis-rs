@@ -36,7 +36,7 @@ impl Value {
             Value::String(_) => DataType::String,
             Value::Binary(_) => DataType::Binary,
             Value::Date(_) => DataType::Date,
-            Value::Timestamp(_) => DataType::Timestamp { tz: None },
+            Value::Timestamp(_) => DataType::Timestamp { tz: None, scale: 6 },
             Value::Time(_) => DataType::Time,
             // Ibis: the type every element fits in; no elements, no type
             Value::Array(items) => DataType::array(common(items.iter())),

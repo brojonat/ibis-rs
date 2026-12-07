@@ -148,6 +148,28 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         .notimpl(&["clickhouse", "spark", "impala"]),
     );
 
+    // A timestamp to the nanosecond keeps its nanoseconds. The result is
+    // read as the Arrow column it is: a `Value` holds microseconds, which
+    // is why this fails on ClickHouse and Polars (where Ibis passes) as it
+    // does on the engines whose timestamps or drivers end at the microsecond.
+    v.push(
+        test("test_timestamp_precision_output[ns]", |b, _| {
+            use arrow_array::cast::AsArray;
+            use arrow_array::types::TimestampNanosecondType;
+            let moment = lit("2023-01-07 13:20:05.561000231").cast(DataType::Timestamp { tz: None, scale: 9 });
+            let batches = b.execute(&Table::of([moment.name("tmp")])?)?;
+            let Some(column) = batches.first().map(|batch| batch.column(0)) else {
+                return Err(Error::Other("check failed: no batch".into()));
+            };
+            let unit = column.data_type().clone();
+            check(unit == ArrowType::Timestamp(TimeUnit::Nanosecond, None), || format!("the column is {unit:?}"))?;
+            let got = column.as_primitive::<TimestampNanosecondType>().value(0);
+            let want = 1_673_097_605_561_000_231_i64;
+            check(got == want, || format!("want {want} nanoseconds since 1970, got {got}"))
+        })
+        .notimpl(&["clickhouse", "impala", "mysql", "polars", "postgres", "spark", "sqlite", "trino"]),
+    );
+
     v.push(test("test_timestamp_extract_epoch_seconds", |b, target| {
         let ts = || col("timestamp_col");
         let got = rows(b, &target.fx.alltypes.select([ts(), ts().epoch_seconds().name("tmp")])?)?;

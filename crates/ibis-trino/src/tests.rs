@@ -38,8 +38,8 @@ fn column_types() {
     assert_eq!(parse_type("varchar(10)"), DataType::String);
     assert_eq!(parse_type("decimal(15, 2)"), DataType::Decimal { precision: 15, scale: 2 });
     assert_eq!(parse_type("decimal(15,2)"), DataType::Decimal { precision: 15, scale: 2 });
-    assert_eq!(parse_type("timestamp(6)"), DataType::Timestamp { tz: None });
-    assert_eq!(parse_type("timestamp(3) with time zone"), DataType::Timestamp { tz: Some("UTC".into()) });
+    assert_eq!(parse_type("timestamp(6)"), DataType::Timestamp { tz: None, scale: 6 });
+    assert_eq!(parse_type("timestamp(3) with time zone"), DataType::Timestamp { tz: Some("UTC".into()), scale: 3 });
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn cells_take_the_column_type() {
     assert_eq!(cell(&json!(1.5), &DataType::Float64), Value::Float(1.5));
     assert!(matches!(cell(&json!("NaN"), &DataType::Float64), Value::Float(f) if f.is_nan()));
     assert_eq!(cell(&json!("2010-01-02"), &DataType::Date), Value::Date(14611));
-    let ts = DataType::Timestamp { tz: Some("UTC".into()) };
+    let ts = DataType::Timestamp { tz: Some("UTC".into()), scale: 6 };
     assert_eq!(cell(&json!("1970-01-01 00:00:01.500000 UTC"), &ts), Value::Timestamp(1_500_000));
     // exact decimals stay text for the output conversion
     assert_eq!(cell(&json!("12.50"), &DataType::Decimal { precision: 15, scale: 2 }), Value::from("12.50"));

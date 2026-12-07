@@ -346,6 +346,8 @@ pub enum Func {
     HexDigest,
     /// `hash_bytes(x)`: the 32 bytes of the SHA-256 of a string.
     HashBytes,
+    /// The argument, said never to be NULL (`Expr::non_nullable`).
+    NonNullable,
     // arrays. Positions are **0-based** everywhere, as in Ibis.
     /// `array(a, b, ...)`: an array of the arguments.
     Array,
@@ -591,7 +593,7 @@ pub fn date(s: &str) -> Expr {
 /// A timestamp literal from `YYYY-MM-DD HH:MM:SS[.ffffff]` (Ibis
 /// `ibis.timestamp("...")`). An unparseable string becomes a NULL timestamp.
 pub fn timestamp(s: &str) -> Expr {
-    let t = DataType::Timestamp { tz: None };
+    let t = DataType::Timestamp { tz: None, scale: 6 };
     match crate::convert::parse_timestamp(s) {
         Some(us) => Expr::Literal(Value::Timestamp(us), t),
         None => null(t),
@@ -1019,6 +1021,25 @@ impl Expr {
     }
     pub fn cast(self, t: DataType) -> Expr {
         Expr::Cast(Box::new(self), t)
+    }
+
+    /// This value, said never to be NULL (Ibis: a cast to a type that is
+    /// not nullable, `x.cast("!string")`). A column selected so is `NOT
+    /// NULL` in the table's schema and in the Arrow data of its result; a
+    /// NULL that turns up all the same is an error when the result is
+    /// built. Nothing is checked or changed in the engine. Not to be
+    /// confused with [`Expr::notnull`], which asks.
+    pub fn non_nullable(self) -> Expr {
+        func(Func::NonNullable, vec![self])
+    }
+
+    /// Whether this is a column said never to be NULL.
+    pub fn is_non_nullable(&self) -> bool {
+        match self {
+            Expr::Alias(e, _) => e.is_non_nullable(),
+            Expr::Func(Func::NonNullable, _) => true,
+            _ => false,
+        }
     }
 
     // comparison / logic
@@ -2805,11 +2826,13 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
             (a, b) => return invalid(format!("delta needs two dates, two timestamps or two times, got {a} and {b:?}")),
         },
-        Now => T::Timestamp { tz: Some("UTC".into()) },
+        Now => T::Timestamp { tz: Some("UTC".into()), scale: 6 },
         Today => T::Date,
         StringToTimestamp | StringToDate | StringToTime => match (&first, ts.get(1)) {
             // as in Ibis: text names a moment, and a moment is in UTC
-            (T::String | T::Null, Some(T::String)) if f == StringToTimestamp => T::Timestamp { tz: Some("UTC".into()) },
+            (T::String | T::Null, Some(T::String)) if f == StringToTimestamp => {
+                T::Timestamp { tz: Some("UTC".into()), scale: 6 }
+            }
             (T::String | T::Null, Some(T::String)) if f == StringToTime => T::Time,
             (T::String | T::Null, Some(T::String)) => T::Date,
             (a, b) => return invalid(format!("{f:?} reads a string by a format, got {a} and {b:?}")),
@@ -2822,7 +2845,7 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             if !first.is_numeric() && first != T::Null {
                 return invalid(format!("a timestamp is a number of seconds since 1970, got {first}"));
             }
-            T::Timestamp { tz: None }
+            T::Timestamp { tz: None, scale: 6 }
         }
         // a time of day has the fields of a clock
         Hour | Minute | Second | Millisecond | Microsecond if first == T::Time => T::Int32,
@@ -2874,6 +2897,7 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             }
         }
         TypeOf => T::String,
+        NonNullable => first,
         Hash => T::Int64,
         HexDigest | HashBytes => {
             if first != T::String && first != T::Null {
@@ -2979,7 +3003,7 @@ fn func_dtype(f: Func, ts: &[DataType]) -> Result<DataType> {
             if let Some(t) = ts.iter().find(|t| !t.is_numeric()) {
                 return invalid(format!("{f:?} needs numeric fields, got {t}"));
             }
-            if f == DateFromYmd { T::Date } else { T::Timestamp { tz: None } }
+            if f == DateFromYmd { T::Date } else { T::Timestamp { tz: None, scale: 6 } }
         }
     })
 }

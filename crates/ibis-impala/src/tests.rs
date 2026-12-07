@@ -6,7 +6,7 @@ fn column_types() {
     assert_eq!(parse_type("string"), DataType::String);
     assert_eq!(parse_type("varchar(10)"), DataType::String);
     assert_eq!(parse_type("decimal(15,2)"), DataType::Decimal { precision: 15, scale: 2 });
-    assert_eq!(parse_type("timestamp"), DataType::Timestamp { tz: None });
+    assert_eq!(parse_type("timestamp"), DataType::Timestamp { tz: None, scale: 6 });
 }
 
 #[test]

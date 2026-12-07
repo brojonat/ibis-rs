@@ -496,7 +496,7 @@ fn parse_declared(decl: &str) -> DataType {
         "DOUBLE" => DataType::Float64,
         "DATE" => DataType::Date,
         "TIME" => DataType::Time,
-        "TIMESTAMP" | "DATETIME" => DataType::Timestamp { tz: None },
+        "TIMESTAMP" | "DATETIME" => DataType::Timestamp { tz: None, scale: 6 },
         "BLOB" => DataType::Binary,
         // DECIMAL(p, s): the name `type_name` gives a decimal
         d if d.starts_with("DECIMAL(") || d.starts_with("NUMERIC(") => {
@@ -708,8 +708,11 @@ mod tests {
     #[test]
     fn end_to_end_with_polyfills_and_types() {
         let con = Sqlite::open_in_memory().unwrap();
-        let schema =
-            Schema::of(&[("s", DataType::String), ("b", DataType::Boolean), ("ts", DataType::Timestamp { tz: None })]);
+        let schema = Schema::of(&[
+            ("s", DataType::String),
+            ("b", DataType::Boolean),
+            ("ts", DataType::Timestamp { tz: None, scale: 6 }),
+        ]);
         let rows = vec![
             vec![Value::from("Abc"), Value::Bool(true), Value::Timestamp(1_262_304_000_000_000)],
             vec![Value::from("abc"), Value::Bool(false), Value::Timestamp(1_262_390_400_000_000)],

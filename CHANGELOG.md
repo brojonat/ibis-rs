@@ -147,6 +147,9 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `Backend::to_parquet_partitioned(table, dir, by)` (Ibis `to_parquet(partition_by=)`): a directory of Parquet files for each value of the `by` columns. DuckDB only, as in Ibis; `Unsupported` elsewhere.
 - A backend from a connection of its driver that is already open (Ibis `from_connection`): `MySql::new(conn)`, `Spark::new(conn)` and `Impala::new(conn)` beside `DuckDb::new`, `Sqlite::new` and `Postgres::new`, each setting the session up as `connect` does. The crates re-export their drivers: `ibis_duckdb::duckdb`, `ibis_sqlite::rusqlite`, `ibis_postgres::postgres`, `ibis_mysql::mysql`, `ibis_spark::hiveserver2`, `ibis_impala::hiveserver2`.
 - Conformance: `test_from_connection` (2), `test_table_pyarrow_batch_chunk_size`, `test_column_pyarrow_batch_chunk_size`, `test_roundtrip_partitioned_parquet` and `test_string_methods_accents_and_emoji[find_in_set_w_comma]`.
+- A scale for timestamps (Ibis `timestamp(3)`): `DataType::Timestamp { tz, scale }`, the digits of a second, 6 (`DataType::TIMESTAMP_SCALE`) unless another is asked for; `"timestamp(9)".parse()` and `timestamp('UTC', 3)` keep theirs. ibis-trino creates and reports `TIMESTAMP(p)`. A scale past 6 is nanoseconds in Arrow, and ibis-duckdb casts to `TIMESTAMP_NS`, whose values come back untouched.
+- `Expr::non_nullable()` (Ibis: a cast to a type that is not nullable, `"!string"`; `Func::NonNullable`): a column selected so is `NOT NULL` in the expression's schema and in the Arrow data of its result.
+- Conformance: `test_cast_non_null`, `test_create_table_timestamp` and `test_timestamp_precision_output[ns]`: every applicable id of Ibis's backend test suite now has a port.
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -215,6 +218,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - ibis-polars loads Arrow data (`create_table`, `insert`, a memtable) one column at a time. It built every row of the table as a vector of values first, which for a table of a million rows and twenty columns was several gigabytes; the 24 TPC-DS tables at sf=0.45 now load in 1.3 GB.
 - ibis-polars holds a decimal column as a Polars decimal (it was a float64), so a sum of one is exact. A mean of decimals is computed from that sum, in units of the last place, over the count, and rounded there with a half going to the even digit: the same digits DuckDB's result has once it is a decimal. Before, a mean that fell on a half (`259.775`) came out either way.
 - `find_in_set` never finds an item with a comma in it, as Ibis documents (the function is SQL's, whose list is one string with commas between its items). Before, it compared and found it, as Python Ibis on DuckDB does against its own test.
+- **Breaking:** `DataType::Timestamp` has a `scale` field beside `tz`. `DataType::Timestamp { tz: None }` is now `DataType::Timestamp { tz: None, scale: 6 }`, and a pattern needs `..`.
+- ibis-trino reads the digits of a timestamp column or result as its scale (`timestamp(3)` is scale 3; it was read as 6), and ibis-polars reports the scale it keeps, 6, for a table created with another.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

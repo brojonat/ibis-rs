@@ -58,7 +58,7 @@ mod tests {
                 ("int_col", DataType::Int32),
                 ("double_col", DataType::Float64),
                 ("string_col", DataType::String),
-                ("timestamp_col", DataType::Timestamp { tz: None }),
+                ("timestamp_col", DataType::Timestamp { tz: None, scale: 6 }),
             ]),
         )
     }
@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(text.parse::<DataType>().unwrap().to_string(), text);
         }
         assert_eq!("!array<!int8>".parse::<DataType>().unwrap(), DataType::array(DataType::Int8));
-        assert_eq!("timestamp(6)".parse::<DataType>().unwrap(), DataType::Timestamp { tz: None });
+        assert_eq!("timestamp(6)".parse::<DataType>().unwrap(), DataType::Timestamp { tz: None, scale: 6 });
         assert!("array<int64".parse::<DataType>().is_err());
         assert!("list<int64>".parse::<DataType>().is_err());
     }
@@ -171,6 +171,17 @@ mod tests {
         let batch = rows_to_batch(&schema, &rows).unwrap();
         assert_eq!(Schema::from_arrow(&batch.schema()).unwrap(), schema);
         assert_eq!(batch_to_rows(&batch).unwrap(), rows);
+    }
+
+    #[test]
+    fn a_column_said_never_to_be_null_is_not_null_in_the_schema() {
+        let t = alltypes();
+        let picked = t.select([col("id").non_nullable().name("key"), col("string_col")]).unwrap();
+        let nullable: Vec<bool> = picked.schema().fields.iter().map(|f| f.nullable).collect();
+        assert_eq!(nullable, [false, true]);
+        assert!(!picked.schema().to_arrow().field(0).is_nullable());
+        // a later operation makes no promise
+        assert!(picked.filter([col("key").gt(1)]).unwrap().schema().fields[0].nullable);
     }
 
     #[test]

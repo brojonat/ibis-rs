@@ -11,7 +11,7 @@ fn catalog_types() {
         parse_type("decimal", "decimal(15,2)", Some(15), Some(2)),
         DataType::Decimal { precision: 15, scale: 2 }
     );
-    assert_eq!(parse_type("datetime", "datetime(6)", None, None), DataType::Timestamp { tz: None });
+    assert_eq!(parse_type("datetime", "datetime(6)", None, None), DataType::Timestamp { tz: None, scale: 6 });
     assert_eq!(parse_type("text", "text", None, None), DataType::String);
 }
 
