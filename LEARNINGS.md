@@ -1518,3 +1518,18 @@ Other things from the same batch:
   the schema's, which is DuckDB's path. Every other backend makes rows of
   `Value`s first, and a `Value` timestamp is microseconds.
 
+## Releasing 0.2.0
+
+- `cargo publish --workspace` orders the crates by their dependencies and
+  waits for each layer to be in the index before the next: thirteen
+  crates went up in four layers with nothing to script. Run it with
+  `--dry-run` first: it builds every crate from its packaged files, which
+  is where a file missing from a package shows.
+- The dry run and the publish build into `target/debug` beside the
+  ordinary build: the directory went from 10 GB to 20 GB.
+- A dependency yanked after the lockfile was written is only a warning,
+  and shows in the publish output (`pin-project-lite v0.2.17 in
+  Cargo.lock is yanked`): `cargo update -p` it.
+- With `cancel-in-progress` on the CI workflow, the release commit has to
+  wait for the run before it, or that run never reports.
+

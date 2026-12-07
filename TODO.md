@@ -241,6 +241,7 @@ Steps are in dependency order.
 - [ ] Release workflow (`.github/workflows/release.yml`) on `v*` tags: check tag == workspace version, run the gate, `cargo publish --workspace`, `gh release create` with the CHANGELOG section as the body
 - [x] First publish: 0.1.0 of the five library crates is on crates.io (2026-11-14), tagged `v0.1.0`
 - [x] Facade `ibis-rs` published (0.1.0 without a default backend, 0.1.1 with Polars as the default)
+- [x] Published 2026-12-07: 0.2.0 of all thirteen crates (`cargo publish --workspace` after a dry run and a green CI on the release commit), tagged `v0.2.0`, with the first GitHub release (the changelog's 0.2.0 section as its notes). Everything since the 0.1.x releases is in it, with the breaking changes the changelog lists under Changed
 - [ ] Configure trusted publishing per crate (repo, workflow file `release.yml`, environment `release`) so CI needs no stored token
 - [ ] After 0.1.0 is on crates.io: `cargo-semver-checks` job in CI
 - [ ] When there is a user-facing binary: `dist` (cargo-dist) for cross-platform binaries and installers on the same tags
