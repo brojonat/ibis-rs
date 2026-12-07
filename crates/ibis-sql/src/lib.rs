@@ -563,6 +563,32 @@ mod tests {
         sql(&t().cross_join(&u()).unwrap())
     }
 
+    struct Totals;
+    impl Dialect for Totals {
+        fn name(&self) -> &str {
+            "totals"
+        }
+        fn supports_rollup(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_rollup_totals_each_leading_part_of_its_keys() {
+        let q = t().rollup(["s", "a"]).agg([count().name("n"), grouping("a").name("total")]).unwrap();
+        assert_eq!(q.schema().to_string(), "s: string, a: int64, n: int64, total: int64");
+        assert_eq!(
+            compile(&Totals, &q).unwrap(),
+            r#"SELECT t0."s" AS "s", t0."a" AS "a", COUNT(*) AS "n", CAST(GROUPING(t0."a") AS BIGINT) AS "total" FROM "t" AS t0 GROUP BY ROLLUP (t0."s", t0."a")"#
+        );
+        // an engine that has none says so
+        let err = compile(&GenericDialect, &q).unwrap_err().to_string();
+        assert!(err.contains("rollup"), "{err}");
+        // and `grouping` is of a rollup's key
+        let err = t().group_by(["s"]).agg([grouping("s").name("g")]).unwrap_err().to_string();
+        assert!(err.contains("grouping()"), "{err}");
+    }
+
     #[test]
     fn rank_is_a_function_of_the_window() {
         let q = t().mutate([(rank().over(WindowSpec::new().order_by([desc("a")])) + 1).name("place")]).unwrap();

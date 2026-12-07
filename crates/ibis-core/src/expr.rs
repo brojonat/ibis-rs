@@ -437,6 +437,9 @@ pub const TRUNCATE_UNITS: [&str; 10] = ["Y", "Q", "M", "W", "D", "h", "m", "s", 
 pub enum AggFunc {
     /// COUNT(*) over the relation (no argument).
     CountStar,
+    /// 1 where a key of `Table::rollup` is rolled up in the row, and 0
+    /// where the row is of one value of it (SQL `GROUPING`).
+    Grouping,
     /// The number of distinct rows.
     CountDistinctStar,
     /// Non-null count.
@@ -827,6 +830,15 @@ pub fn count() -> Expr {
 /// column.
 pub fn nunique() -> Expr {
     Expr::Agg { func: AggFunc::CountDistinctStar, arg: None, filter: None, options: AggOptions::default() }
+}
+
+/// Whether a key of [`Table::rollup`](crate::Table::rollup) is rolled up in
+/// a row of its result: 1 in the rows that total over the key, where the
+/// key's column is NULL, and 0 in the rows of one value of it (SQL
+/// `GROUPING`). It tells a total from a group whose key is NULL. A metric
+/// of the aggregate, like a reduction.
+pub fn grouping(key: impl Into<Expr>) -> Expr {
+    Expr::Agg { func: AggFunc::Grouping, arg: Some(Box::new(key.into())), filter: None, options: AggOptions::default() }
 }
 
 /// 0-based row number; use with `.over(...)`.
@@ -2405,7 +2417,7 @@ impl Expr {
                         }
                         T::Float64
                     }
-                    (CountStar | CountDistinctStar | Count | CountDistinct, _) => T::Int64,
+                    (CountStar | CountDistinctStar | Count | CountDistinct | Grouping, _) => T::Int64,
                     (Sum, Some(t)) if t.is_integer() || t == T::Boolean => T::Int64,
                     (Sum, Some(t)) if t.is_floating() => T::Float64,
                     (Sum, Some(T::Decimal { scale, .. })) => T::Decimal { precision: 38, scale },

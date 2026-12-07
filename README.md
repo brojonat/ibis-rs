@@ -14,18 +14,18 @@ conformance case is a ported Ibis test (same pytest id), and its expected result
 comes from running the real Python Ibis expression. The shape to grow into is
 Ibis's [backend support matrix](https://ibis-project.org/backends/support/matrix).
 The [parity site](https://brojonat.github.io/ibis-rs/) lists every Ibis backend
-test, whether it is ported, and how each backend does on it: 1,649 of 1,667
+test, whether it is ported, and how each backend does on it: 1,658 of 1,667
 applicable test ids so far. See [docs/design.md](docs/design.md).
 
 Status: pre-alpha. Nine backends, 1,562 ported Ibis tests (1,223 expression
 cases with a result from Python Ibis, 339 tests that are procedures: the
 connection API, tables held in memory, results as Arrow, files read and
 written, SQL as text, reductions and windows whose answer is the engine's to
-choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes, intervals, samples, databases and catalogs), Ibis's 22 TPC-H queries, and on DuckDB the 90 TPC-DS queries Ibis has written:
+choose, random numbers, UUIDs, JSON, the parts of a URL, as-of joins, cached tables, hashes, intervals, samples, databases and catalogs), Ibis's 22 TPC-H queries, and on DuckDB all 99 TPC-DS queries:
 
-| backend | Ibis tests (1,562) | TPC-H (22) | TPC-DS (90) |
+| backend | Ibis tests (1,562) | TPC-H (22) | TPC-DS (99) |
 |---|---|---|---|
-| DuckDB | 1,541 (21 expected failures: as in Ibis no sample correlation, no URL functions, no decimal of more than 38 digits and no statement that creates a catalog (three tests, which no backend here passes); NaN is not NULL, and an interval's type is an integer; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 | 90 |
+| DuckDB | 1,541 (21 expected failures: as in Ibis no sample correlation, no URL functions, no decimal of more than 38 digits and no statement that creates a catalog (three tests, which no backend here passes); NaN is not NULL, and an interval's type is an integer; and a table expression that is read twice is written out twice, so the two sides of a self-join on a generated `uuid()` do not match) | 22 | 99 |
 | Polars (default) | 1,462 (100 expected failures, no databases or catalogs, no statement in SQL to declare a column's default with, no SHA-256 and no frame bounded by a length of time, as in Ibis but for JSON and as-of joins, which Ibis has on Polars, and a compressed CSV file, which only DuckDB reads here: no URL functions, no row id, no decimal of more than 38 digits, no window frame over a range of values, no `random()` (so no `sample`) or `uuid()`, `translate`, `levenshtein`, `typeof` or `hexdigest`, a regular expression to split by is one for the whole column, no `upsert`, no `NOT NULL` columns, no SQL text for an expression, no median or quantile of strings, one quantile at a time, `group_concat` with a literal separator only and not over a window) | 22 | not run |
 | Trino | 1,510 (52 expected failures: no creating a catalog, no positional join, no seed for a sample, no row id, no decimal of more than 38 digits, an interval's type is an integer, no `authority` or `userinfo` of a URL (as in Ibis), the two every backend but DuckDB shares (no compressed CSV, the self-join on a generated key), a timestamp cannot be tried as a number, no column of the null type, no temporary tables, no `MERGE` in the test catalog, no `mode` of a column or an array, no exact median or quantile (so no `describe`), no sample correlation, no interval of microseconds) | 22 | not run |
 | Postgres | 1,501 (61 expected failures: the two shared ones, no creating a catalog, no positional join, no row id, an interval's type is an integer, and as in Ibis no URL functions, no `try_cast`, no column of the null type, no arrays of arrays, no kurtosis, no sample correlation) | 22 | not run |
@@ -191,6 +191,7 @@ let sales = orders.inner_join(&customers, [("customer_id", "id")])?;    // keys 
 let late = orders.left_join(&shipments, [orders.col("id").eq(shipments.col("order_id")), shipments.col("days").gt(30)])?;
 let pairs = sizes.cross_join(&colors)?;                                // every row with every row
 let big = orders.group_by(["customer_id"]).having([count().ge(10)]).agg([col("total").sum().name("spent")])?;
+let totals = sales.rollup(["region", "city"]).agg([col("amount").sum().name("total"), grouping("city").name("of_region")])?;
 let placed = staff.mutate([(rank().over(WindowSpec::new().partition_by(["dept"]).order_by([desc("salary")])) + 1).name("place")])?;
 ```
 
@@ -208,6 +209,11 @@ let placed = staff.mutate([(rank().over(WindowSpec::new().partition_by(["dept"])
   to name the two apart everywhere else.
 - `having` conditions are reductions over a group, computed with the
   metrics and filtered on.
+- `rollup` is `group_by` with the totals: a row for each region and city,
+  one for each region, and one for everything (`GROUP BY ROLLUP`). A key a
+  row totals over is NULL in it, and `grouping(key)` is 1 there, which
+  tells a total from a group whose key is NULL. DuckDB only so far; Ibis
+  12 has no rollup at all.
 - `rank()` and `dense_rank()` are functions of the window's order, and
   count from 0, as in Ibis.
 
@@ -580,7 +586,7 @@ A backend whose container is not running is skipped with a note on stderr, so
 | `mise run conformance` | run the runner: JSONL to `logs/conformance.jsonl`, matrix to stderr and `logs/conformance.txt` |
 | `mise run site` | run conformance, then build the parity site into `site/` (open `site/index.html`) |
 | `mise run goldens` | regenerate `conformance/golden/` with Python Ibis |
-| `mise run goldens-tpcds` | regenerate `conformance/golden/tpcds/` by running Ibis's own TPC-DS queries on Python Ibis |
+| `mise run goldens-tpcds` | regenerate `conformance/golden/tpcds/` by running Ibis's own TPC-DS queries on Python Ibis (and the benchmark's SQL for the nine Ibis has not written) |
 | `mise run check-ids` | check every case id is a real Ibis pytest id |
 | `mise run bench` | TPC-H: Python Ibis vs ibis-rs, report in `logs/bench.md` (about 10 minutes) |
 | `mise run dev` | rerun conformance on every file change, tee to `logs/dev.log` |
@@ -630,10 +636,13 @@ How a case is checked:
   Polars, MySQL, ClickHouse, Trino, Spark and Impala share DuckDB's: they
   load the same parquet files.
 - TPC-DS runs on DuckDB only, at the scale factor Ibis's suite uses (0.45):
-  90 of the 99 queries, compared row for row and in order with what Python
-  Ibis returns for the same query. The other nine need `ROLLUP`, and are not
-  written in Ibis either (its tests of them are expected failures). Ibis also
-  runs TPC-DS on ClickHouse and Trino; ibis-rs does not yet.
+  all 99 queries, compared row for row and in order. For 90 of them the
+  expected result is what Python Ibis returns for the same query. The other
+  nine need `ROLLUP`, which Ibis 12 does not have: they are not written in
+  Ibis (its tests of them are expected failures), so here they are written
+  from the benchmark's SQL as Ibis ships it, and compared with that SQL's
+  result, which is what Ibis's own tests compare every query with. Ibis
+  also runs TPC-DS on ClickHouse and Trino; ibis-rs does not yet.
 - A backend listed in `EXPERIMENTAL` (none today) is run and reported, but its
   failures do not fail the run and `cargo test` leaves it out. That is how a
   new backend lands before it passes everything.

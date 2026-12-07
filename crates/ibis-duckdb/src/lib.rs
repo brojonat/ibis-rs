@@ -32,6 +32,9 @@ impl Dialect for DuckDbDialect {
     fn supports_positional_join(&self) -> bool {
         true
     }
+    fn supports_rollup(&self) -> bool {
+        true
+    }
 
     /// Any relation, by row or by block, with a seed or without.
     fn table_sample(&self, sample: &ibis_sql::TableSample) -> Option<String> {

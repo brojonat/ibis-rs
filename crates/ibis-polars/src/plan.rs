@@ -124,7 +124,8 @@ impl Planner<'_> {
             RelOp::Sql { query, views } => self.be.sql_frame(query, views)?,
             RelOp::Project { input, exprs } => self.project(self.rel(input)?, &input.schema, exprs, &[])?,
             RelOp::Filter { input, predicates } => self.filter(input, predicates)?,
-            RelOp::Aggregate { input, groups, metrics } => {
+            RelOp::Aggregate { rollup: true, .. } => return unsupported("rollup"),
+            RelOp::Aggregate { input, groups, metrics, .. } => {
                 let lf = self.rel(input)?;
                 let tx = self.tx(&input.schema, &[]);
                 let named = |cols: &[(String, Expr)]| {
@@ -383,7 +384,7 @@ impl Planner<'_> {
             projects.push((input, exprs));
             node = input;
         }
-        let RelOp::Aggregate { input: source, groups, metrics } = &node.op else { return Ok(None) };
+        let RelOp::Aggregate { input: source, groups, metrics, .. } = &node.op else { return Ok(None) };
         let RelOp::Filter { input: inner, predicates } = &source.op else { return Ok(None) };
         if !groups.is_empty() || !predicates.iter().any(has_field) {
             return Ok(None);

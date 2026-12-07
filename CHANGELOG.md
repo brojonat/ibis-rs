@@ -141,6 +141,8 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `Table::cross_join(right)`: every row with every row.
 - `rank()` and `dense_rank()` as functions (Ibis `ibis.rank()`), for `.over(window)` with the window's own order; in the prelude.
 - `Table::collisions()` and `Table::check_collisions()`: the names more than one column of a chain of joins would have.
+- `Table::rollup(keys)` (SQL `GROUP BY ROLLUP`; Ibis 12 has none, though its test of TPC-DS query 77 calls an `ibis.rollup`): `group_by` with a row of totals for each leading part of the keys and one overall. `grouping(key)` (`AggFunc::Grouping`, SQL `GROUPING`) is 1 in the rows that total over the key. `RelOp::Aggregate` has a `rollup` field; `Dialect::supports_rollup` says which engines compile it, DuckDB so far.
+- Conformance: the nine TPC-DS queries Ibis has not written (5, 14, 18, 22, 67, 70, 77, 80, 86), from the benchmark's SQL as Ibis ships it, compared with that SQL's result on DuckDB. All 99 TPC-DS queries now run.
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.

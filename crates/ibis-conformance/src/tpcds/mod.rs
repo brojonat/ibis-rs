@@ -7,8 +7,11 @@
 //! against Ibis is easy to read: `col("x")` is Ibis `_.x` (a column of the
 //! table the operation is on) and `t.col("x")` is `t.x`.
 //!
-//! Nine of Ibis's 99 are not written there (they need `ROLLUP`), and are
-//! not here either: 5, 14, 18, 22, 67, 70, 77, 80 and 86.
+//! Nine of Ibis's 99 are not written there: they need `ROLLUP`, which Ibis
+//! 12 has not (5, 14, 18, 22, 67, 70, 77, 80 and 86; their tests are
+//! expected failures). Those are written here from the benchmark's SQL as
+//! Ibis ships it (`rollups.rs`), which is what Ibis's tests compare every
+//! query with.
 
 use ibis_core::prelude::*;
 use ibis_core::{Result, Table};
@@ -21,6 +24,7 @@ mod q47;
 mod q60;
 mod q68;
 mod q81;
+mod rollups;
 
 /// String literals, as for `isin`.
 fn strs(values: &[&str]) -> Vec<Expr> {
@@ -134,5 +138,7 @@ pub fn queries() -> Vec<(&'static str, Query)> {
     all.extend(q60::QUERIES);
     all.extend(q68::QUERIES);
     all.extend(q81::QUERIES);
+    all.extend(rollups::QUERIES);
+    all.sort_by_key(|(name, _)| *name);
     all
 }

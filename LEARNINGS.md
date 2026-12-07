@@ -1467,3 +1467,22 @@ Other things from the same batch:
   at 5.1 GB resident needs a cap near 6 GB, and one at 5.6 GB fails
   under it ("memory allocation of 19356192 bytes failed").
 
+## The nine TPC-DS queries with ROLLUP
+
+- Ibis 12.0.0 has no `ROLLUP`. Eight of the nine tests are
+  `raise NotImplementedError()`; the ninth (77) has a body that calls
+  `ibis.rollup`, which the release does not have (`AttributeError`), and
+  names a column `returns` that it then reads as `returns_`, so it cannot
+  have run as it is written. Where Ibis did port a rollup query (27, 36) it wrote the
+  levels out as a union of group-bys with constants for the level.
+- With no Ibis expression to take a result from, the expected result is
+  that of the benchmark's SQL, which Ibis ships beside its tests
+  (`tpc/queries/duckdb/ds/NN.sql`) and compares every TPC query with.
+  Two things differ from an Ibis result and have to be written into the
+  port: SQL's `rank()` counts from 1, and `avg` of a decimal is a double
+  (Ibis types it as a decimal, and the harness would round it to one).
+- `GROUPING(key)` is what tells a row of totals from a group whose key is
+  NULL: the key's column is NULL in both. TPC-DS has NULL categories.
+- All nine matched the SQL's rows, in order, on the first run. The 90
+  before them had already shaken out the join and rounding differences.
+

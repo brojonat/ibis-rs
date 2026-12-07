@@ -125,6 +125,9 @@ pub enum RelOp {
         input: Arc<Rel>,
         groups: Vec<(String, Expr)>,
         metrics: Vec<(String, Expr)>,
+        /// Also the totals for each leading part of the keys, and overall
+        /// (`Table::rollup`).
+        rollup: bool,
     },
     Sort {
         input: Arc<Rel>,
@@ -279,8 +282,8 @@ impl Rel {
             RelOp::Alias { input, name } => RelOp::Alias { input: r(input)?, name: name.clone() },
             RelOp::Project { input, exprs } => RelOp::Project { input: r(input)?, exprs: named(exprs)? },
             RelOp::Filter { input, predicates } => RelOp::Filter { input: r(input)?, predicates: all(predicates)? },
-            RelOp::Aggregate { input, groups, metrics } => {
-                RelOp::Aggregate { input: r(input)?, groups: named(groups)?, metrics: named(metrics)? }
+            RelOp::Aggregate { input, groups, metrics, rollup } => {
+                RelOp::Aggregate { input: r(input)?, groups: named(groups)?, metrics: named(metrics)?, rollup: *rollup }
             }
             RelOp::Sort { input, keys } => RelOp::Sort {
                 input: r(input)?,
@@ -953,7 +956,17 @@ impl Table {
     }
 
     pub fn group_by(&self, keys: impl IntoIterator<Item = impl Into<Expr>>) -> GroupedTable {
-        GroupedTable { table: self.clone(), keys: named(keys), having: vec![] }
+        GroupedTable { table: self.clone(), keys: named(keys), having: vec![], rollup: false }
+    }
+
+    /// `group_by` with the totals: a row for each group of the keys, for
+    /// each group of all but the last of them, of all but the last two, and
+    /// so on to one row for the whole table (Ibis `group_by(ibis.rollup(...))`,
+    /// SQL `GROUP BY ROLLUP`). A key that a row totals over is NULL in it;
+    /// [`grouping`](crate::expr::grouping) tells such a row from a group
+    /// whose key is NULL.
+    pub fn rollup(&self, keys: impl IntoIterator<Item = impl Into<Expr>>) -> GroupedTable {
+        GroupedTable { table: self.clone(), keys: named(keys), having: vec![], rollup: true }
     }
 
     pub fn order_by(&self, keys: impl IntoIterator<Item = impl Into<SortKey>>) -> Result<Table> {
@@ -1610,6 +1623,7 @@ pub struct GroupedTable {
     table: Table,
     keys: Vec<(String, Expr)>,
     having: Vec<Expr>,
+    rollup: bool,
 }
 
 impl GroupedTable {
@@ -1652,6 +1666,13 @@ impl GroupedTable {
             fields.push(Field::new(n, e.dtype(schema)?));
         }
         check_unique(&fields)?;
-        Ok(t.wrap(RelOp::Aggregate { input: t.rel.clone(), groups: keys, metrics }, Schema::new(fields)))
+        if !self.rollup
+            && let Some((name, _)) =
+                metrics.iter().find(|(_, e)| e.has(&|e| matches!(e, Expr::Agg { func: crate::AggFunc::Grouping, .. })))
+        {
+            return invalid(format!("{name}: grouping() is of a key of `rollup`, and this is a `group_by`"));
+        }
+        let op = RelOp::Aggregate { input: t.rel.clone(), groups: keys, metrics, rollup: self.rollup };
+        Ok(t.wrap(op, Schema::new(fields)))
     }
 }

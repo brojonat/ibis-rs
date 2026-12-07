@@ -228,6 +228,11 @@ pub trait Dialect: Send + Sync {
     fn version_query(&self) -> &'static str {
         "SELECT VERSION() AS version"
     }
+    /// Whether the engine takes `GROUP BY ROLLUP (a, b)` and `GROUPING(a)`,
+    /// which is what `Table::rollup` compiles to.
+    fn supports_rollup(&self) -> bool {
+        false
+    }
     /// What `CREATE` and `DROP` call a database: `SCHEMA` where the
     /// engine's databases are the schemas of a catalog. None where no
     /// statement creates one.

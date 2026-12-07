@@ -16,7 +16,13 @@ data of bench/tpcds_data.py. Each result is written to
 conformance/golden/tpcds/dsNN.parquet: what the Rust port of the query
 must return.
 
-stdout: one JSON object per query: {"query": "ds01", "rows": 100, "error": null}
+Nine of the 99 are not written in Ibis (they need ROLLUP, and their tests
+there are expected failures). For those the result is that of the
+benchmark's SQL as Ibis ships it (ibis/backends/tests/tpc/queries/duckdb/ds),
+which is what Ibis's tests compare every query with.
+
+stdout: one JSON object per query:
+  {"query": "ds01", "rows": 100, "source": "ibis", "error": null}
 
 Usage: gen_tpcds.py [--sf 0.45] [QUERY_SUBSTRING]
 """
@@ -61,10 +67,16 @@ def main() -> int:
         if args.filter not in name:
             continue
         fn = unwrap(getattr(tq, f"test_{n:02d}"))
-        rec = {"query": name, "rows": None, "error": None}
+        rec = {"query": name, "rows": None, "source": "ibis", "error": None}
         try:
             params = fn.__code__.co_varnames[: fn.__code__.co_argcount]
-            expr = fn(**{p: tables[p] for p in params})
+            try:
+                expr = fn(**{p: tables[p] for p in params})
+            except (NotImplementedError, AttributeError):
+                # not written in Ibis: the benchmark's own SQL
+                sql = Path(tq.__file__).parent.parent / "queries" / "duckdb" / "ds" / f"{n:02d}.sql"
+                expr = con.sql(sql.read_text().strip().rstrip(";"))
+                rec["source"] = "sql"
             # to_pandas, as Ibis's own TPC tests do
             result = con.to_pandas(expr)
             rec["rows"] = len(result)

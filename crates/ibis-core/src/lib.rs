@@ -39,8 +39,8 @@ pub mod prelude {
     pub use crate::datatypes::{DataType, IntervalUnit, Schema};
     pub use crate::expr::{
         Expr, WindowSpec, array, asc, cases, coalesce, col, count, date, date_from_ymd, dense_rank, desc, e, greatest,
-        interval, least, lit, lit_as, map, now, null, nunique, param, pi, random, range, rank, row_number, rowid,
-        struct_, time, time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
+        grouping, interval, least, lit, lit_as, map, now, null, nunique, param, pi, random, range, rank, row_number,
+        rowid, struct_, time, time_from_hms, timestamp, timestamp_from_ymdhms, today, uuid,
     };
     pub use crate::table::{AsOf, How, JoinKind, Keep, Sampling, Table, memtable};
     pub use crate::value::Value;

@@ -683,6 +683,7 @@ impl Tx<'_> {
             },
             Count => x.count(),
             CountDistinct => x.drop_nulls().n_unique(),
+            Grouping => return unsupported("grouping (there is no rollup)"),
             Sum => some(&x, x.clone().cast(t.clone()).sum()),
             Mean => match (arg.map(|a| self.dtype(a)).transpose()?, self.dtype(e)?) {
                 // Of decimals, the mean is a decimal too. It is computed

@@ -403,7 +403,7 @@ impl RelCompiler<'_> {
                 Ok(s)
             }
 
-            RelOp::Aggregate { input, groups, metrics } => {
+            RelOp::Aggregate { input, groups, metrics, rollup } => {
                 let mut s = self.rel(input)?;
                 if !s.is_plain() {
                     s = self.wrap(s, &input.schema)?;
@@ -428,7 +428,11 @@ impl RelCompiler<'_> {
                     }
                     Ok((items, group_by))
                 })?;
-                s.group_by = group_by;
+                s.group_by = match rollup {
+                    false => group_by,
+                    true if !self.d.supports_rollup() => return unsupported(self.d, "rollup"),
+                    true => vec![format!("ROLLUP ({})", group_by.join(", "))],
+                };
                 s.items = Some(items);
                 Ok(s)
             }
@@ -864,6 +868,9 @@ impl ExprCompiler<'_> {
     ) -> Result<String> {
         if func == AggFunc::CountDistinctStar {
             return self.count_distinct_rows(filter, over);
+        }
+        if let (AggFunc::Grouping, Some(key)) = (func, arg) {
+            return Ok(format!("CAST(GROUPING({}) AS BIGINT)", self.sql(key)?));
         }
         // `collect`, `first` and `last` leave NULLs out unless told to keep
         // them: one more condition on the rows they see
@@ -1359,6 +1366,8 @@ impl ExprCompiler<'_> {
         let call = match f {
             CountStar => "COUNT(*)".into(),
             CountDistinctStar => return unsupported(self.d, "count_distinct_star"),
+            // (`agg` writes it before a dialect is asked)
+            Grouping => format!("GROUPING({x})"),
             Count => format!("COUNT({x})"),
             CountDistinct => format!("COUNT(DISTINCT {x})"),
             Sum => format!("SUM({x})"),
