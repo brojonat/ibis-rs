@@ -1425,3 +1425,24 @@ Other things from the same batch:
   comments to "command not found", and would have run a real command had
   one been named there: quote the delimiter (`<<'EOF'`).
 
+## An uncapped run that took the machine's session down
+
+- On 2026-12-05 the TPC-DS queries were tried on Polars by starting
+  `target/debug/ibis-conformance` directly. In a minute it held 15 GB; the
+  kernel's OOM killer killed it, the tmux scope it ran in, and two
+  processes of other software on the machine. `mise run test` caps its
+  run at 12 GB for exactly this (see mise.toml); a binary started by hand
+  has no cap unless it is given one.
+- Start it as `(ulimit -v 8000000; timeout 900 target/debug/ibis-conformance ...)`.
+  Under the cap the same run aborts with an allocation failure, which is a
+  result (it is how query 72 was found, below).
+- Two things were behind the 15 GB. ibis-polars built a table's rows as
+  `Vec<Vec<Value>>` before making columns of them (fixed: a column at a
+  time). And TPC-DS query 72 joins catalog_sales to inventory on the item
+  key before any filter: 650 thousand rows against 2 million, tens of
+  rows per item on each side. DuckDB reorders the joins; Polars runs them
+  as written.
+- The runner prints its outcomes when it is done, so a process that
+  aborts reports nothing. To find the query, run the suite in groups by
+  an id prefix (`tpcds::test_7`), then the group one query at a time.
+

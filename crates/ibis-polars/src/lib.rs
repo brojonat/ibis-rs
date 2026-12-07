@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
-use ibis_core::convert::{batch_to_rows, conform_to, rows_to_batch};
+use ibis_core::convert::{array_value, conform_to, rows_to_batch};
 use ibis_core::{Backend, CreateOptions, DataType, Error, Field, Rel, Result, Schema, Table, Value};
 /// The Polars this crate is built with, for the frames given to
 /// [`Polars::register`], [`memtable`] and [`to_arrow`].
@@ -225,20 +225,26 @@ pub(crate) fn series(name: &str, dtype: &DataType, vals: &[Value]) -> Result<pl:
 
 /// A frame with the columns of `schema` from Arrow data shaped like it.
 fn frame(schema: &Schema, data: &[RecordBatch]) -> Result<pl::DataFrame> {
-    let mut rows = vec![];
-    for b in data {
-        rows.extend(batch_to_rows(b)?);
-    }
+    let height: usize = data.iter().map(RecordBatch::num_rows).sum();
+    // A column at a time: the values of a whole table held at once, as rows,
+    // are many times the table (a million rows of twenty columns took
+    // gigabytes).
     let cols = schema
         .fields
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            let vals: Vec<Value> = rows.iter().map(|r| r[i].clone()).collect();
+            let mut vals: Vec<Value> = Vec::with_capacity(height);
+            for batch in data {
+                let column = batch.column(i);
+                for row in 0..column.len() {
+                    vals.push(array_value(column.as_ref(), row)?);
+                }
+            }
             Ok(series(&f.name, &f.dtype, &vals)?.into())
         })
         .collect::<Result<Vec<pl::Column>>>()?;
-    pl::DataFrame::new(rows.len(), cols).map_err(pl_err)
+    pl::DataFrame::new(height, cols).map_err(pl_err)
 }
 
 /// A Polars value as the Ibis value of type `t`.

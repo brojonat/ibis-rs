@@ -206,6 +206,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - An inner join on `l.k = r.k` gives `k` once, and `right.col("k")` now resolves to it; before, it was `column belongs to a table that isn't part of this query`.
 - A table joined to a relation that already holds its columns is still given a new identity, and now a column bound to it on the right of a comparison in the join's condition means the new one (`grouped.join(&t, [col("a").ne(t.col("b"))])`), as in Ibis. Before, it resolved to the left side's copy, and the condition compared a column with itself.
 - A float converted to a decimal column of a result is rounded as Python does it: the shortest decimal that reads back as the float, a half going to the even digit (`62.785` is `62.78`, `5.095` is `5.10`). Before, the float was multiplied by a power of ten and rounded half up, which differed from Python Ibis at such halves.
+- ibis-polars loads Arrow data (`create_table`, `insert`, a memtable) one column at a time. It built every row of the table as a vector of values first, which for a table of a million rows and twenty columns was several gigabytes; the 24 TPC-DS tables at sf=0.45 now load in 1.3 GB.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 
