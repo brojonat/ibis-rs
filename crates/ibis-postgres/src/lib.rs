@@ -21,6 +21,9 @@ use ibis_core::{
 };
 use ibis_sql::json::{decode_nested, value_to_json};
 use ibis_sql::{Dialect, ExprCompiler, SqlClient, Target, compile, quote_str};
+/// The `postgres` crate this one is built with, for the client given to
+/// [`Postgres::new`].
+pub use postgres;
 use postgres::types::{FromSql, Kind, Type};
 use postgres::{Client, NoTls, Row};
 
@@ -715,6 +718,8 @@ fn csv_field(v: &Value) -> String {
 }
 
 impl Postgres {
+    /// A backend on a client that is already connected (Ibis
+    /// `from_connection`).
     pub fn new(client: Client) -> Self {
         Postgres { client: Arc::new(Mutex::new(client)), namespace: Namespace::default(), dialect: PostgresDialect }
     }

@@ -143,6 +143,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - `Table::collisions()` and `Table::check_collisions()`: the names more than one column of a chain of joins would have.
 - `Table::rollup(keys)` (SQL `GROUP BY ROLLUP`; Ibis 12 has none, though its test of TPC-DS query 77 calls an `ibis.rollup`): `group_by` with a row of totals for each leading part of the keys and one overall. `grouping(key)` (`AggFunc::Grouping`, SQL `GROUPING`) is 1 in the rows that total over the key. `RelOp::Aggregate` has a `rollup` field; `Dialect::supports_rollup` says which engines compile it, DuckDB so far.
 - Conformance: the nine TPC-DS queries Ibis has not written (5, 14, 18, 22, 67, 70, 77, 80, 86), from the benchmark's SQL as Ibis ships it, compared with that SQL's result on DuckDB. All 99 TPC-DS queries now run.
+- `Backend::execute_chunked(table, max_rows)` (Ibis `to_pyarrow_batches(chunk_size=)`): the result in batches of at most that many rows. The whole result is still fetched first.
+- `Backend::to_parquet_partitioned(table, dir, by)` (Ibis `to_parquet(partition_by=)`): a directory of Parquet files for each value of the `by` columns. DuckDB only, as in Ibis; `Unsupported` elsewhere.
+- A backend from a connection of its driver that is already open (Ibis `from_connection`): `MySql::new(conn)`, `Spark::new(conn)` and `Impala::new(conn)` beside `DuckDb::new`, `Sqlite::new` and `Postgres::new`, each setting the session up as `connect` does. The crates re-export their drivers: `ibis_duckdb::duckdb`, `ibis_sqlite::rusqlite`, `ibis_postgres::postgres`, `ibis_mysql::mysql`, `ibis_spark::hiveserver2`, `ibis_impala::hiveserver2`.
+- Conformance: `test_from_connection` (2), `test_table_pyarrow_batch_chunk_size`, `test_column_pyarrow_batch_chunk_size`, `test_roundtrip_partitioned_parquet` and `test_string_methods_accents_and_emoji[find_in_set_w_comma]`.
 
 ### Changed
 - **Breaking for backend implementations:** `Backend::create_table_with` is the required method; `create_table` and `create_empty_table` are provided on top of it (and still replace an existing table). The eight SQL backends get it from `sql_client_methods!`.
@@ -210,6 +214,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - A float converted to a decimal column of a result is rounded as Python does it: the shortest decimal that reads back as the float, a half going to the even digit (`62.785` is `62.78`, `5.095` is `5.10`). Before, the float was multiplied by a power of ten and rounded half up, which differed from Python Ibis at such halves.
 - ibis-polars loads Arrow data (`create_table`, `insert`, a memtable) one column at a time. It built every row of the table as a vector of values first, which for a table of a million rows and twenty columns was several gigabytes; the 24 TPC-DS tables at sf=0.45 now load in 1.3 GB.
 - ibis-polars holds a decimal column as a Polars decimal (it was a float64), so a sum of one is exact. A mean of decimals is computed from that sum, in units of the last place, over the count, and rounded there with a half going to the even digit: the same digits DuckDB's result has once it is a decimal. Before, a mean that fell on a half (`259.775`) came out either way.
+- `find_in_set` never finds an item with a comma in it, as Ibis documents (the function is SQL's, whose list is one string with commas between its items). Before, it compared and found it, as Python Ibis on DuckDB does against its own test.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

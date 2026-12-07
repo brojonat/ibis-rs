@@ -25,6 +25,9 @@ use std::sync::{Arc, Mutex};
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
 use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
+/// The HiveServer2 client this crate is built with, for the connection
+/// given to [`Spark::new`].
+pub use ibis_hiveserver2 as hiveserver2;
 use ibis_hiveserver2::{Connection, Options, ResultSet, Values};
 use ibis_sql::json::{parse_json, value_to_json};
 use ibis_sql::{Dialect, SqlClient, Target, compile};
@@ -203,7 +206,12 @@ impl Spark {
         if options.user.is_empty() {
             options.user = "anonymous".into();
         }
-        let conn = Connection::open(&options).map_err(|e| Error::Other(format!("spark: {url}: {e}")))?;
+        Self::new(Connection::open(&options).map_err(|e| Error::Other(format!("spark: {url}: {e}")))?)
+    }
+
+    /// A backend on a connection that is already open (Ibis
+    /// `from_connection`). Its session is set up as `connect` sets one up.
+    pub fn new(conn: Connection) -> Result<Self> {
         let spark = Spark { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: SparkDialect };
         spark.execute_statement("SET spark.sql.session.timeZone=UTC")?;
         // merging maps: the right one's value for a key both have, as in Ibis

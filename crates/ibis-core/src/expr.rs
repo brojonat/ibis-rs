@@ -1210,11 +1210,17 @@ impl Expr {
     }
     /// The 0-based place of this string among `items`, -1 if it is none
     /// of them (Ibis `find_in_set`). A comparison with each, so it runs
-    /// on every backend.
+    /// on every backend. An item with a comma in it is never found, as
+    /// Ibis documents: the function is SQL's, whose list is one string
+    /// with commas between the items.
     pub fn find_in_set(self, items: impl IntoIterator<Item = impl IntoOperand>) -> Expr {
         let mut branches = vec![(self.clone().isnull(), null(DataType::Int64))];
         for (i, item) in items.into_iter().enumerate() {
-            branches.push((self.clone().eq(item.into_operand()), lit(i as i64)));
+            let item = item.into_operand();
+            if matches!(&item, Expr::Literal(Value::String(s), _) if s.contains(',')) {
+                continue;
+            }
+            branches.push((self.clone().eq(item), lit(i as i64)));
         }
         cases(branches, Some(lit(-1))).cast(DataType::Int64)
     }

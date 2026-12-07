@@ -7,6 +7,9 @@
 use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
+/// The DuckDB this crate is built with, for the connection given to
+/// [`DuckDb::new`].
+pub use duckdb;
 use duckdb::Connection;
 use duckdb::arrow::datatypes::SchemaRef;
 use ibis_core::convert::conform_batch;
@@ -133,6 +136,8 @@ fn exec_err(sql: &str, e: duckdb::Error) -> Error {
 }
 
 impl DuckDb {
+    /// A backend on a connection that is already open (Ibis
+    /// `from_connection`).
     pub fn new(conn: Connection) -> Self {
         DuckDb { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: DuckDbDialect }
     }
@@ -272,6 +277,27 @@ impl Backend for DuckDb {
 
     fn read_parquet(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {
         self.read_files("read_parquet", paths, table_name)
+    }
+
+    fn to_parquet_partitioned(&self, table: &Table, dir: &std::path::Path, by: &[&str]) -> Result<()> {
+        if let Some(missing) = by.iter().find(|name| table.schema().field(name).is_none()) {
+            return Err(Error::Invalid(format!("to_parquet_partitioned: no column {missing:?} in {}", table.schema())));
+        }
+        let Some(dir) = dir.to_str() else {
+            return Err(Error::Invalid(format!(
+                "to_parquet_partitioned: {} is not a path DuckDB can be given",
+                dir.display()
+            )));
+        };
+        let by: Vec<String> = by.iter().map(|name| self.dialect.quote_ident(name)).collect();
+        ibis_sql::ddl::with_memtables(self, table, |table| {
+            let query = self.compile(table)?;
+            self.execute_batch(&format!(
+                "COPY ({query}) TO {} (FORMAT parquet, PARTITION_BY ({}))",
+                quote_str(dir),
+                by.join(", ")
+            ))
+        })
     }
 
     fn read_csv(&self, paths: &[&str], table_name: Option<&str>) -> Result<Table> {

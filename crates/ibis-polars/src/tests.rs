@@ -309,3 +309,16 @@ fn a_mean_of_decimals_is_their_exact_sum_over_how_many() -> Result<()> {
     assert_eq!(got, want);
     Ok(())
 }
+
+#[test]
+fn a_result_is_cut_into_batches_of_a_size() -> Result<()> {
+    let (con, t) = orders()?;
+    let sizes = |max: usize| -> Result<Vec<usize>> {
+        Ok(con.execute_chunked(&t, max)?.iter().map(|batch| batch.num_rows()).collect())
+    };
+    assert_eq!(sizes(3)?, [3, 1]);
+    assert_eq!(sizes(4)?, [4]);
+    assert_eq!(sizes(100)?, [4]);
+    assert!(con.execute_chunked(&t, 0).is_err());
+    Ok(())
+}

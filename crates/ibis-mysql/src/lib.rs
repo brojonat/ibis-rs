@@ -26,6 +26,9 @@ use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
 use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
 use ibis_sql::{Dialect, SqlClient, Target, compile};
+/// The `mysql` crate this one is built with, for the connection given to
+/// [`MySql::new`].
+pub use mysql;
 use mysql::consts::ColumnType;
 use mysql::prelude::Queryable;
 use mysql::{Conn, Opts};
@@ -141,7 +144,13 @@ impl MySql {
         let opts = Opts::from_url(url).map_err(|e| {
             Error::Invalid(format!("mysql: expected mysql://user[:password]@host[:port]/database, got {url:?}: {e}"))
         })?;
-        let mut conn = Conn::new(opts).map_err(|e| exec_err("<connect>", e))?;
+        Self::new(Conn::new(opts).map_err(|e| exec_err("<connect>", e))?)
+    }
+
+    /// A backend on a connection that is already open (Ibis
+    /// `from_connection`). Its session is set up as `connect` sets one up:
+    /// the character set, the time zone, the length of `GROUP_CONCAT`.
+    pub fn new(mut conn: Conn) -> Result<Self> {
         for setup in [
             // strings a query produces (literals, casts) compare bytewise, as Ibis's do
             "SET NAMES utf8mb4 COLLATE utf8mb4_bin",

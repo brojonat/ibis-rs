@@ -273,6 +273,47 @@ impl Target {
     }
 }
 
+/// The backend `name` on a connection of its driver that is opened here
+/// and handed to it (Ibis `from_connection`). ClickHouse and Trino have no
+/// such connection: each is its own HTTP client. Polars has none at all.
+fn from_connection(name: &str) -> Result<Box<dyn Backend>> {
+    use ibis_impala::hiveserver2::{Connection, Options};
+    let failed = |e: &dyn std::fmt::Display| Error::Other(format!("{name}: opening a connection: {e}"));
+    let thrift = |port: u16, sasl: bool| -> Result<Connection> {
+        let mut options = Options::from_url(&server_url(name)?, port, sasl).map_err(|e| failed(&e))?;
+        if options.user.is_empty() {
+            options.user = "anonymous".into();
+        }
+        Connection::open(&options).map_err(|e| failed(&e))
+    };
+    Ok(match name {
+        "duckdb" => {
+            let conn = ibis_duckdb::duckdb::Connection::open_in_memory().map_err(|e| failed(&e))?;
+            Box::new(ibis_duckdb::DuckDb::new(conn))
+        }
+        "sqlite" => {
+            let conn = ibis_sqlite::rusqlite::Connection::open_in_memory().map_err(|e| failed(&e))?;
+            Box::new(ibis_sqlite::Sqlite::new(conn)?)
+        }
+        "postgres" => {
+            use ibis_postgres::postgres::{Client, NoTls};
+            let client = Client::connect(&server_url(name)?, NoTls).map_err(|e| failed(&e))?;
+            Box::new(ibis_postgres::Postgres::new(client))
+        }
+        "mysql" => {
+            use ibis_mysql::mysql::{Conn, Opts};
+            let opts = Opts::from_url(&server_url(name)?).map_err(|e| failed(&e))?;
+            Box::new(ibis_mysql::MySql::new(Conn::new(opts).map_err(|e| failed(&e))?)?)
+        }
+        "impala" => Box::new(ibis_impala::Impala::new(thrift(21050, false)?)),
+        "spark" => Box::new(ibis_spark::Spark::new(thrift(10000, true)?)?),
+        other => {
+            let op = "a backend from a connection (it has none to be given)".to_string();
+            return Err(Error::Unsupported { backend: other.to_string(), op });
+        }
+    })
+}
+
 pub fn targets(data: &FixtureData, names: &[&str]) -> Result<Vec<Target>> {
     each(names, |n| {
         let backend = open(n)?;

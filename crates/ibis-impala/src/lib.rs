@@ -27,6 +27,9 @@ use std::sync::{Arc, Mutex};
 use arrow_array::RecordBatch;
 use ibis_core::convert::{batch_to_rows, format_date, format_timestamp, parse_date, parse_timestamp, rows_to_batch};
 use ibis_core::{Backend, DataType, Error, Field, Namespace, Result, Schema, Table, Value};
+/// The HiveServer2 client this crate is built with, for the connection
+/// given to [`Impala::new`].
+pub use ibis_hiveserver2 as hiveserver2;
 use ibis_hiveserver2::{Connection, Options, ResultSet, Values};
 use ibis_sql::{Dialect, SqlClient, Target, compile};
 
@@ -238,12 +241,17 @@ impl Impala {
             return Err(bad(&"not an impala:// URL"));
         }
         let options = Options::from_url(url, 21050, false).map_err(|e| bad(&e))?;
-        let mut conn = Connection::open(&options).map_err(|e| Error::Other(format!("impala: {url}: {e}")))?;
+        Ok(Self::new(Connection::open(&options).map_err(|e| Error::Other(format!("impala: {url}: {e}")))?))
+    }
+
+    /// A backend on a connection that is already open (Ibis
+    /// `from_connection`). Its session is set up as `connect` sets one up.
+    pub fn new(mut conn: Connection) -> Self {
         // Strings are counted in characters, not bytes (LENGTH, SUBSTR, LPAD,
         // UPPER, ...), as on every other backend. An Impala before 4.1 has
         // no such option and keeps counting bytes.
         let _ = conn.execute("SET UTF8_MODE=true");
-        Ok(Impala { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: ImpalaDialect })
+        Impala { conn: Arc::new(Mutex::new(conn)), namespace: Namespace::default(), dialect: ImpalaDialect }
     }
 
     /// ` IN database` for the database this connection's tables are in, when it is not the current one.

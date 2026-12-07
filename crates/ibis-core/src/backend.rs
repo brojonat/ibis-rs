@@ -117,6 +117,26 @@ pub trait Backend: Send + Sync {
     /// Run the query. The returned batches use `table.schema()` as their schema.
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>>;
 
+    /// Run the query, and return its result in batches of at most
+    /// `max_rows` rows each (Ibis `to_pyarrow_batches(chunk_size=)`). The
+    /// whole result is fetched before it is cut: this bounds the size of a
+    /// batch, for whatever takes them one at a time, and not the memory
+    /// the result takes.
+    fn execute_chunked(&self, table: &Table, max_rows: usize) -> Result<Vec<RecordBatch>> {
+        if max_rows == 0 {
+            return Err(Error::Invalid("execute_chunked: a batch of no rows".into()));
+        }
+        let mut chunks = vec![];
+        for batch in self.execute(table)? {
+            let rows = batch.num_rows();
+            match rows {
+                0 => chunks.push(batch),
+                _ => chunks.extend((0..rows).step_by(max_rows).map(|at| batch.slice(at, max_rows.min(rows - at)))),
+            }
+        }
+        Ok(chunks)
+    }
+
     /// Bind a catalog table, reading its schema from the backend.
     fn table(&self, name: &str) -> Result<Table>;
 
@@ -383,6 +403,15 @@ pub trait Backend: Send + Sync {
     #[cfg(feature = "parquet")]
     fn to_parquet(&self, table: &Table, path: &std::path::Path) -> Result<()> {
         crate::write::parquet(path, table.schema(), &self.execute(table)?, Default::default())
+    }
+
+    /// Run the query and write its result as Parquet files in a directory
+    /// for each value of the `by` columns, named for it: `year=1999/...`
+    /// (Ibis `to_parquet(partition_by=)`). Where the engine writes such
+    /// directories itself, which of these backends is DuckDB, as in Ibis.
+    fn to_parquet_partitioned(&self, table: &Table, dir: &std::path::Path, by: &[&str]) -> Result<()> {
+        let _ = (table, dir, by);
+        self.unsupported("to_parquet_partitioned")
     }
 
     /// Run the query and write its result as a directory of Parquet files

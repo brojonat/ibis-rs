@@ -36,6 +36,17 @@ pub(crate) fn cases() -> Vec<ClientCase> {
         .notimpl(&NO_NESTED),
     );
 
+    // An item with a comma in it is never found, as Ibis documents. Python
+    // Ibis on DuckDB finds it (its test of this is an expected failure
+    // there), so there is no golden result: the test's own expectation.
+    v.push(test("test_string_methods_accents_and_emoji[find_in_set_w_comma]", |b, target| {
+        let found = col("string_col").find_in_set(["abc, 123"]).name("tmp");
+        let got = rows(b, &target.fx.mem("strings_accents")?.select([found])?)?;
+        check(got.len() == 7 && got.iter().all(|row| row == &[Value::Int(-1)]), || {
+            format!("want -1 for each of 7 strings, got {got:?}")
+        })
+    }));
+
     // The parts of a URL. Ibis has them on few engines and not on DuckDB,
     // so there is no golden result: the test's own expected values are
     // checked. Where the tests fail, as in Ibis: no URL functions on

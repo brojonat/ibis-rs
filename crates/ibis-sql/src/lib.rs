@@ -590,6 +590,15 @@ mod tests {
     }
 
     #[test]
+    fn an_item_with_a_comma_is_never_found_in_a_set() {
+        let q = t().select([col("s").find_in_set(["a", "b, c", "d"]).name("at")]).unwrap();
+        let sql = sql(&q);
+        // the places of the others are their own: 0 and 2
+        assert!(sql.contains("= 'a') THEN 0") && sql.contains("= 'd') THEN 2"), "{sql}");
+        assert!(!sql.contains("b, c"), "{sql}");
+    }
+
+    #[test]
     fn rank_is_a_function_of_the_window() {
         let q = t().mutate([(rank().over(WindowSpec::new().order_by([desc("a")])) + 1).name("place")]).unwrap();
         let sql = sql(&q);

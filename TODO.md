@@ -2,8 +2,8 @@
 
 North star: Ibis parity, measured by ported Ibis backend test ids passing per backend.
 The target shape is Ibis's backend support matrix: https://ibis-project.org/backends/support/matrix (which backend supports which operation).
-Current: 1,562 Ibis tests (1,223 expression cases, 339 procedures) + 22 TPC-H queries + 99 TPC-DS queries on DuckDB. DuckDB 1,541, Trino 1,510, Postgres 1,501, Spark 1,483, Polars 1,462, ClickHouse 1,425, SQLite 1,108, Impala 1,065, MySQL 1,050; everything else is an expected failure with its reason in the case file (README has the table).
-Coverage of the Ibis suite: 1,658 of 1,667 applicable test ids (99.5%); per module at https://brojonat.github.io/ibis-rs/
+Current: 1,568 Ibis tests (1,223 expression cases, 345 procedures) + 22 TPC-H queries + 99 TPC-DS queries on DuckDB. DuckDB 1,547, Trino 1,513, Postgres 1,506, Spark 1,488, Polars 1,465, ClickHouse 1,428, SQLite 1,113, Impala 1,070, MySQL 1,055; everything else is an expected failure with its reason in the case file (README has the table).
+Coverage of the Ibis suite: 1,664 of 1,667 applicable test ids (99.8%); per module at https://brojonat.github.io/ibis-rs/
 
 ## Done
 - [x] Spike: DataFusion Unparser across Postgres/DuckDB/SQLite (spikes/unparser)
@@ -69,7 +69,7 @@ Coverage of the Ibis suite: 1,658 of 1,667 applicable test ids (99.5%); per modu
 - [x] test_string: 126 of 127 applicable ids. `translate`, `find_in_set`, `split`, `re_split`, `join`, `levenshtein`, `substitute`, slices and negative indexes, strip of all whitespace, pads that do not cut, the tests on accents and an emoji (69 ids)
   - [x] `test_parse_url` (10 ids): `protocol`, `authority`, `userinfo`, `host`, `file`, `path`, `query`, `query_key`, `fragment`, as procedures on Trino, ClickHouse, Impala, Spark and SQLite (a Rust function)
   - [ ] The SQLite URL function does not decode `%xx` or `+` in a query parameter's value (Ibis's, Python's `parse_qs`, does)
-  - [ ] `test_string_methods_accents_and_emoji[find_in_set_w_comma]`: Ibis's docstring says an item with a comma is never found; DuckDB (and ibis-rs, which compares) finds it
+  - [x] `test_string_methods_accents_and_emoji[find_in_set_w_comma]`: an item with a comma is never found, as Ibis documents (`find_in_set` leaves such an item out of its comparisons). A procedure with the test's own expectation: Python Ibis on DuckDB finds the item, so there is no golden for it
   - [ ] `translate` and `levenshtein` on MySQL and Polars; `split` by a delimiter that is not a literal on Spark and Polars; a pattern per row for `re_split` on ClickHouse and Polars
   - [ ] ibis-clickhouse: `SUBSTRING` (so `substr`, `capitalize`, `left`) counts bytes; `substringUTF8` counts characters
   - [ ] Revisit `test_empty_array_string_join`: it is a hand-written procedure (`crates/ibis-conformance/src/strings.rs`) that asserts NULL, as the Ibis test does, and ibis-rs wraps `ARRAY_TO_STRING` in a `CASE WHEN LEN(x) = 0 THEN NULL` on DuckDB to give it. But DuckDB 2 itself answers `''`, so here ibis-rs differs from what Python Ibis 12 returns on DuckDB 2.0.1 (where the Ibis test, which asserts NULL, presumably fails). Decide which is right when Ibis settles it (follow upstream's fix or mark), and whether the other engines should say NULL or `''`
@@ -100,10 +100,13 @@ Coverage of the Ibis suite: 1,658 of 1,667 applicable test ids (99.5%); per modu
   - [ ] Range frames on Polars (`Unsupported`); on Impala and MySQL the engine has none with an offset
 - [x] test_api: `Backend::version`, the name, the table listing, a limit of a limit (6 ids); seven ids on Python attribute access, repr, `unbind` and `get_backend` are not applicable
   - [x] `test_catalog_consistency`: `current_catalog` is among `list_catalogs`
-- [ ] test_export: 39 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
-  - [ ] `test_roundtrip_partitioned_parquet`: `to_parquet(partition_by=)`. Ibis has it on DuckDB only (`COPY ... (PARTITION_BY ...)`); `read_parquet` with a pattern is there to read it back
+- [ ] test_export: 42 of 43 applicable ids, as procedures (`crates/ibis-conformance/src/export.rs`): what `execute` returns, and the files `to_parquet`, `to_parquet_dir`, `to_csv`, `to_json` and `to_delta` write (cargo features `parquet`, `csv`, `json`, `delta` of ibis-core); 15 ids on pandas, Python Polars, torch and the Arrow C stream protocol are not applicable
+  - [x] `test_roundtrip_partitioned_parquet`: `Backend::to_parquet_partitioned(table, dir, by)`, on DuckDB only as in Ibis (`COPY ... (PARTITION_BY ...)`); DuckDB's `read_parquet` with a pattern reads the directories back, the partition a column again
+  - [ ] `to_parquet_partitioned` for the other backends: ibis-core's writer could write the directories from Arrow, but its reader does not put the partition back as a column
   - [ ] The writers take what `execute` returned, so a whole result is in memory first. DuckDB could write its own files (`COPY (query) TO`), and a streaming `execute` would let the others write batch by batch
-  - [ ] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `execute` returns every batch at once; a streaming `execute` would come first
+  - [x] A chunk size for the batches (`to_pyarrow_batches(chunk_size=)`, 2 ids): `Backend::execute_chunked(table, max_rows)` cuts the result into batches of at most that many rows. It bounds a batch, not memory: the whole result is fetched first
+  - [ ] A streaming `execute` (an iterator of batches the engine is read for as they are asked): DuckDB, Postgres and the HTTP clients can all page; `execute_chunked` and the file writers would then hold one batch at a time
+  - [ ] `test_cast_non_null` (a cast to a type that is not nullable, `"!string"`, makes the result's field `NOT NULL`): here every field of a derived relation is nullable, and `DataType` carries no nullability
   - [x] `test_to_pyarrow_decimal[decimal256]`: a decimal of more than 38 digits is Arrow's `Decimal256` (Postgres, ClickHouse, SQLite)
   - [ ] `test_cast_non_null`: a cast to a type that takes no NULL (`"!string"`); nullability is a property of a stored column in ibis-rs
   - [ ] ibis-spark: load a column of the null type (`VOID`: the loader casts what it inserts, and nothing casts to `VOID`)
@@ -152,7 +155,7 @@ Coverage of the Ibis suite: 1,658 of 1,667 applicable test ids (99.5%); per modu
   - [x] test_create_table_in_memory from a Polars `DataFrame` or `LazyFrame` (4 ids): `ibis_polars::to_arrow(frame)` is its rows as Arrow data, `ibis_polars::memtable(frame)` a memtable of them
   - [ ] `ibis_polars::to_arrow` goes through rows of `Value`s, as every result of the Polars backend does: Polars's own Arrow export (its arrays are polars-arrow's, not arrow-rs's) would skip the copy
   - [x] Marked not applicable in conformance/not_applicable.json (now keyed by `module::test` as well as by module): the default/set/get backend options, `__array__`, interactive repr and mimebundle, `has_operation`, memtable bookkeeping through a mock, the suite's own fixture test
-  - [ ] Still to decide: `test_from_connection` (2 ids; wrapping a driver connection: `Postgres::new(client)` exists, and each backend would need its own). `test_schema_with_caching` and `test_connect_url[postgresql]` are ported; `test_close_connection` and the two Spark-session ids of `test_connect_url` are not applicable
+  - [x] `test_from_connection` (2 ids, one constructor here): `DuckDb::new`, `Sqlite::new`, `Postgres::new`, `MySql::new`, `Spark::new` and `Impala::new` take a connection of the driver that is already open, and each crate re-exports its driver (`ibis_duckdb::duckdb`, `ibis_sqlite::rusqlite`, `ibis_postgres::postgres`, `ibis_mysql::mysql`, `hiveserver2`). ClickHouse and Trino are their own HTTP clients and have no connection to be given (expected failures); Polars has none at all, as in Ibis. `test_schema_with_caching` and `test_connect_url[postgresql]` are ported; `test_close_connection` and the two Spark-session ids of `test_connect_url` are not applicable
 - [x] test_dot_sql: `Table::alias`, `Backend::sql_over` (Ibis `t.sql`), `Table::as_scalar`. 15 ids ported as procedures (`crates/ibis-conformance/src/dot_sql.rs`), passing on all nine backends; 45 ids not applicable (sqlglot transpiling between dialects, a repr test)
   - [ ] `test_order_by_no_projection` reads awards_players, not Ibis's astronauts table (not among the fixtures): load astronauts and use it
   - [ ] An alias inside a subquery expression (`ScalarSubquery`, `InSubquery`) is not found by `Table::aliases`
@@ -178,7 +181,7 @@ Coverage of the Ibis suite: 1,658 of 1,667 applicable test ids (99.5%); per modu
 
 One compose service + one crate each; start in `EXPERIMENTAL` (README: "Adding things").
 - [ ] Assess which backend should be the default of `ibis-rs`: Polars (today) or DuckDB. What to weigh, with numbers where there are any:
-  - parity: DuckDB passes 1,541 of the 1,562 ported Ibis tests and all 99 TPC-DS queries; Polars 1,462, with no databases, no `random()`/`uuid()`, no range frames and no SQL text for an expression. Ibis's own default is DuckDB
+  - parity: DuckDB passes 1,547 of the 1,568 ported Ibis tests and all 99 TPC-DS queries; Polars 1,465, with no databases, no `random()`/`uuid()`, no range frames and no SQL text for an expression. Ibis's own default is DuckDB
   - TPC-DS on Polars, tried by hand on 2026-12-07 (sf=0.45, tables loaded from parquet, each group of queries under a 6 GB cap): 83 of the 90 that have no `ROLLUP` match (78 at first; the other five differed in the last digit of a mean of decimals until ibis-polars held decimals as decimals), 6 are `Unsupported` (16, 32, 35, 41, 94: correlated subqueries; 49: a range frame), and query 72 runs out of memory (it joins catalog_sales to inventory on the item alone before anything filters either, and Polars joins in the order written; DuckDB reorders). Loading the 24 tables takes about 10 s and 1.3 GB; the queries peak at 5.6 GB (query 4, which reads a three-way union six times)
   - build: bundled DuckDB compiles from source (10+ minutes, a C++ toolchain); `duckdb-linked` builds in seconds but needs `libduckdb` at run time; Polars is Rust only (about 5 minutes)
   - what a default is for: `connect("polars://")` with nothing installed, against the project's own line of "SQLite locally, Postgres later" (is the right default the one with the fewest surprises, or the one that builds everywhere?)

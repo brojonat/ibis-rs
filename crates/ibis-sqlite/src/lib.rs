@@ -22,6 +22,9 @@ use ibis_core::{
     AggFunc, AggOptions, Backend, BinaryOp, DataType, Error, Expr, Field, Func, Result, Schema, Table, Value,
 };
 use ibis_sql::{Dialect, ExprCompiler, SqlClient, Target, compile, quote_str};
+/// The rusqlite this crate is built with, for the connection given to
+/// [`Sqlite::new`].
+pub use rusqlite;
 use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
 
@@ -534,6 +537,8 @@ fn from_sql_value(v: SqlValue) -> Value {
 }
 
 impl Sqlite {
+    /// A backend on a connection that is already open (Ibis
+    /// `from_connection`). The functions SQLite lacks are registered on it.
     pub fn new(conn: Connection) -> Result<Self> {
         polyfill::register(&conn).map_err(|e| exec_err("<register polyfills>", e))?;
         Ok(Sqlite { conn: Mutex::new(conn), dialect: SqliteDialect })

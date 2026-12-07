@@ -1486,3 +1486,13 @@ Other things from the same batch:
 - All nine matched the SQL's rows, in order, on the first run. The 90
   before them had already shaken out the join and rounding differences.
 
+## A golden from an engine Ibis fails on
+
+- The goldens are what Python Ibis returns on DuckDB. Where Ibis marks
+  its own test an expected failure on DuckDB for a wrong answer
+  (`find_in_set` of an item with a comma: DuckDB finds it, the test wants
+  -1), a golden would hold the wrong answer and every backend would be
+  measured against it. Such a test is a procedure with the expectation
+  Ibis's test states. `gen_goldens.py` cannot tell: it runs the
+  expression, not the test.
+

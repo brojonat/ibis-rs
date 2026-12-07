@@ -695,6 +695,18 @@ pub fn all() -> Vec<ClientCase> {
         let got = rows(con.as_ref(), &Table::of([lit(1).name("one")])?)?;
         check(got == [[Value::Int(1)]], || format!("want 1, got {got:?}"))
     }));
+    // A backend made from a connection of its driver that is already open
+    // runs a query. (Ibis's two ids make it from the module and from the
+    // class of the connection; in Rust that is one constructor.) An HTTP
+    // client has no connection to be given, and Polars has none at all.
+    for id in ["True", "False"] {
+        let c = case(&format!("test_from_connection[{id}]"), |b, _| {
+            let con = crate::from_connection(b.name())?;
+            let got = rows(con.as_ref(), &Table::of([lit(1).cast(DataType::Int64).name("one")])?)?;
+            check(got == [[Value::Int(1)]], || format!("want 1, got {got:?}"))
+        });
+        v.push(c.notimpl(&["clickhouse", "trino", "polars"]));
+    }
     // Two results kept as tables keep the columns of their queries, in
     // each query's order.
     v.push(case("test_schema_with_caching", |b, target| {

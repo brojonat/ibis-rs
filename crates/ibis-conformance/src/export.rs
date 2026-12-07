@@ -124,6 +124,47 @@ fn files() -> Vec<ClientCase> {
             check_same("out.parquet", all_rows(&read_parquet(&out)?)?, rows(b, t)?)
         })
     }));
+    // A directory for each year, named for it, and the same rows read back
+    // from them with the year a column again. The engine writes and reads
+    // them: DuckDB alone here, as in Ibis.
+    v.push(
+        test("test_roundtrip_partitioned_parquet", |b, target| {
+            with_dir(|dir| {
+                let (t, out) = (&target.fx.awards_players, dir.join("outhive.parquet"));
+                b.to_parquet_partitioned(t, &out, &["yearID"])?;
+                let mut years = vec![];
+                for entry in std::fs::read_dir(&out).map_err(io)? {
+                    years.push(entry.map_err(io)?.file_name().to_string_lossy().into_owned());
+                }
+                let stray = years.iter().find(|name| !name.starts_with("yearID"));
+                check(stray.is_none() && !years.is_empty(), || format!("want directories by yearID, got {years:?}"))?;
+                let files = out.join("*").join("*");
+                let reingest = b.read_parquet(&[&files.to_string_lossy()], None)?;
+                // the same columns, the year now last
+                let columns: Vec<&str> = reingest.schema().names().collect();
+                let (mut read, mut written) = (columns.clone(), t.schema().names().collect::<Vec<_>>());
+                read.sort();
+                written.sort();
+                check(read == written, || format!("read back with the columns {columns:?}"))?;
+                let ordered = |table: &Table| rows(b, &table.select(columns.clone())?.order_by(columns.clone())?);
+                check_same("the partitioned files", ordered(&reingest)?, ordered(t)?)
+            })
+        })
+        .notimpl(&["clickhouse", "impala", "mysql", "polars", "postgres", "spark", "sqlite", "trino"]),
+    );
+    // A result in batches of at most 2,048 rows: 2,050 rows are two.
+    for (id, column) in [("test_table_pyarrow_batch_chunk_size", false), ("test_column_pyarrow_batch_chunk_size", true)]
+    {
+        v.push(test(id, move |b, target| {
+            let whole = &target.fx.awards_players;
+            let t = if column { whole.select(["awardID"])? } else { whole.clone() };
+            let batches = b.execute_chunked(&t.limit(2050, 0), 2048)?;
+            let sizes: Vec<usize> = batches.iter().map(|batch| batch.num_rows()).collect();
+            check(sizes.iter().all(|n| *n <= 2048) && sizes.iter().sum::<usize>() == 2050, || {
+                format!("want 2050 rows in batches of at most 2048, got batches of {sizes:?}")
+            })
+        }));
+    }
     // 6,078 rows in files of at most 3,000
     v.push(test("test_table_to_parquet_dir", |b, target| {
         with_dir(|dir| {
