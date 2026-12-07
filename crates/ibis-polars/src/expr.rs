@@ -684,7 +684,24 @@ impl Tx<'_> {
             Count => x.count(),
             CountDistinct => x.drop_nulls().n_unique(),
             Sum => some(&x, x.clone().cast(t.clone()).sum()),
-            Mean => f64_of(x).mean(),
+            Mean => match (arg.map(|a| self.dtype(a)).transpose()?, self.dtype(e)?) {
+                // Of decimals, the mean is a decimal too. It is computed
+                // from their sum, which is exact, in units of the last
+                // place (a whole number) over how many, and rounded there
+                // with a half going to the even digit: the digits Python
+                // gives the float an engine returns. The mean of each
+                // value as a float drifts in the last bits, and one that
+                // falls on a half then rounds either way.
+                (Some(DataType::Decimal { scale, .. }), DataType::Decimal { scale: to, .. }) => {
+                    let unit = |places: i32| pl::lit(10f64.powi(places));
+                    let (scale, to) = (scale.max(0) as i32, to.max(0) as i32);
+                    let units = (f64_of(x.clone().sum()) * unit(scale)).round(0, Default::default());
+                    // (one factor: dividing by a power of ten and multiplying by it again is not exact)
+                    let mean = units / f64_of(x.clone().count()) * unit(to - scale);
+                    some(&x, mean.round(0, Default::default()) / unit(to))
+                }
+                _ => f64_of(x).mean(),
+            },
             Min => x.min(),
             Max => x.max(),
             StdSamp => f64_of(x).std(1),

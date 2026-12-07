@@ -205,8 +205,10 @@ pub(crate) fn series(name: &str, dtype: &DataType, vals: &[Value]) -> Result<pl:
             name,
             vals.iter().map(|v| if let Value::Bool(b) = v { Some(*b) } else { None }).collect::<Vec<_>>(),
         ),
-        DataType::Float32 | DataType::Float64 | DataType::Decimal { .. } => {
-            pl::Series::new(name, vals.iter().map(float).collect::<Vec<_>>())
+        DataType::Float32 | DataType::Float64 => pl::Series::new(name, vals.iter().map(float).collect::<Vec<_>>()),
+        // held as a decimal, so that sums of it are exact
+        DataType::Decimal { .. } => {
+            pl::Series::new(name, vals.iter().map(float).collect::<Vec<_>>()).cast(&to_pl(dtype)).map_err(pl_err)?
         }
         DataType::String => pl::Series::new(
             name,

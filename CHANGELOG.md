@@ -207,6 +207,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - A table joined to a relation that already holds its columns is still given a new identity, and now a column bound to it on the right of a comparison in the join's condition means the new one (`grouped.join(&t, [col("a").ne(t.col("b"))])`), as in Ibis. Before, it resolved to the left side's copy, and the condition compared a column with itself.
 - A float converted to a decimal column of a result is rounded as Python does it: the shortest decimal that reads back as the float, a half going to the even digit (`62.785` is `62.78`, `5.095` is `5.10`). Before, the float was multiplied by a power of ten and rounded half up, which differed from Python Ibis at such halves.
 - ibis-polars loads Arrow data (`create_table`, `insert`, a memtable) one column at a time. It built every row of the table as a vector of values first, which for a table of a million rows and twenty columns was several gigabytes; the 24 TPC-DS tables at sf=0.45 now load in 1.3 GB.
+- ibis-polars holds a decimal column as a Polars decimal (it was a float64), so a sum of one is exact. A mean of decimals is computed from that sum, in units of the last place, over the count, and rounded there with a half going to the even digit: the same digits DuckDB's result has once it is a decimal. Before, a mean that fell on a half (`259.775`) came out either way.
 
 ## [ibis-sql 0.1.3, ibis-hiveserver2 0.1.0, ibis-spark 0.1.0, ibis-impala 0.1.0, ibis-rs 0.1.4] - 2026-11-16
 

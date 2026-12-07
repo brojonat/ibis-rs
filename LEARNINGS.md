@@ -1446,3 +1446,24 @@ Other things from the same batch:
   aborts reports nothing. To find the query, run the suite in groups by
   an id prefix (`tpcds::test_7`), then the group one query at a time.
 
+## Decimals on Polars
+
+- A decimal column was a float64 in a Polars frame. Sums drift in the
+  last bits, and every output is cast to its Ibis type (`typed()` in
+  plan.rs), where Polars rounds the float to the decimal's scale by its
+  binary value: a mean of 259.775 became 259.77 or 259.78 by which side
+  of the half its float fell. Five TPC-DS queries differed from DuckDB's
+  in one digit of one row each.
+- DuckDB divides the integer sum by the count and only then by the power
+  of ten, so a mean on a half is the float nearest the exact decimal.
+  The same in Polars: `(sum * 100).round() / count`, rounded half to even
+  as a whole number, then `/ 100`.
+- `x / 100.0 * 100.0` is not `x`: 25977.5 came back as 25977.499999999996
+  and rounded down. One factor (`10^(to - from)`), never a division and a
+  multiplication that cancel.
+- As a decimal a value is 16 bytes in Polars, not 8: TPC-DS query 4
+  peaked at 5.6 GB instead of 5.1.
+- `ulimit -v` caps address space, not resident memory: a run that peaks
+  at 5.1 GB resident needs a cap near 6 GB, and one at 5.6 GB fails
+  under it ("memory allocation of 19356192 bytes failed").
+

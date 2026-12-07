@@ -286,3 +286,26 @@ fn sql_is_a_table_other_operations_run_on() -> Result<()> {
     assert!(con.sql("SELECT * FROM eu").is_err());
     Ok(())
 }
+
+#[test]
+fn a_mean_of_decimals_is_their_exact_sum_over_how_many() -> Result<()> {
+    let price = DataType::Decimal { precision: 7, scale: 2 };
+    let schema = Schema::of(&[("item", DataType::String), ("price", price.clone())]);
+    // two means that fall on a half (259.775, 37.285), and one that is a third
+    let sales: Vec<Vec<Value>> =
+        [("a", 259.20), ("a", 260.35), ("b", 37.28), ("b", 37.29), ("c", 0.10), ("c", 0.10), ("c", 0.11)]
+            .iter()
+            .map(|(item, price)| vec![Value::from(*item), Value::Float(*price)])
+            .collect();
+    let con = Polars::new();
+    con.create_table("sales", &[rows_to_batch(&schema, &sales)?])?;
+    let t = con.table("sales")?;
+    let means = t.group_by(["item"]).agg([col("price").mean().name("mean"), col("price").sum().name("total")])?;
+    assert_eq!(means.schema().field("mean").map(|f| f.dtype.clone()), Some(price));
+    let got = rows(&con, &means.order_by(["item"])?)?;
+    // a half goes to the even digit, as it does in a result of Python Ibis's
+    let want = [("a", 259.78, 519.55), ("b", 37.28, 74.57), ("c", 0.10, 0.31)];
+    let want: Vec<Vec<Value>> = want.iter().map(|(i, m, s)| vec![Value::from(*i), (*m).into(), (*s).into()]).collect();
+    assert_eq!(got, want);
+    Ok(())
+}
