@@ -5,6 +5,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 ## [Unreleased]
 
 ### Fixed
+- `ibis-rs`: the crate docs and the error for a backend that was not compiled in named version `0.1` in the `Cargo.toml` line they suggest; they say `0.2`. (0.2.0 as published still says `0.1`.)
 - `Cargo.lock`: `pin-project-lite` 0.2.17, which was yanked from crates.io, is replaced by 0.2.19. (The lockfile is the workspace's own: the published crates do not carry it.)
 
 ## [0.2.0] - 2026-12-07

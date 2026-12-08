@@ -1533,3 +1533,33 @@ Other things from the same batch:
 - With `cancel-in-progress` on the CI workflow, the release commit has to
   wait for the run before it, or that run never reports.
 
+## Build output in /tmp took the machine down
+
+- On 2026-12-08, to time cold builds for the default-backend assessment,
+  four copies of a small program were built with `CARGO_TARGET_DIR`
+  under the session's scratch directory. That directory is under `/tmp`,
+  which on this machine is a tmpfs: 9 GB of build output was 9 GB of
+  memory. A bundled DuckDB compile with 16 jobs on top of it used the
+  rest and the swap; the global OOM killer killed a browser, `coredns`
+  and `llama-server`, and the machine was rebooted.
+- `findmnt -T <path>` before anything large is written outside the
+  repository. Build output, generated data and exported parquet go under
+  the repository's own `target/` (ignored by git, on disk), for example
+  `target/assess/`, and are removed afterwards.
+- A heavy build runs in a scope with a limit, so that an overrun is
+  killed inside it and nowhere else:
+  `systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 cargo build -j8 ...`.
+  When the scope ends, `journalctl` has its peak ("Consumed ... 11G
+  memory peak"), which is how the builds' memory in TODO.md was read.
+- Bundled DuckDB is a C++ compile with one `cc1plus` per job, 1 to 2 GB
+  each: 11 GB at 8 jobs, and more than 14 GB at 16 (killed at that
+  limit, inside the scope, with nothing else touched). `-j8` on this
+  machine.
+- `ulimit -v` on an engine run and a scope around it are different
+  limits and both are worth having: the first is address space and makes
+  the process fail an allocation, the second is memory in use and is what
+  keeps the kernel from choosing someone else's process.
+- The conformance crate's default feature compiles DuckDB from source
+  (`bundled-duckdb`), so `cargo build -p ibis-conformance` is that
+  compile even though the workspace's `ibis-duckdb` entry has
+  `default-features = false`.

@@ -9,8 +9,8 @@
 //!
 //! ```toml
 //! [dependencies]
-//! ibis-rs = "0.1"                                                   # Polars
-//! ibis-rs = { version = "0.1", features = ["sqlite", "postgres"] }  # more engines
+//! ibis-rs = "0.2"                                                   # Polars
+//! ibis-rs = { version = "0.2", features = ["sqlite", "postgres"] }  # more engines
 //! ```
 //!
 //! ```
@@ -122,7 +122,7 @@ pub fn connect(url: &str) -> Result<Box<dyn Backend>> {
 fn disabled(backend: &str) -> Result<Box<dyn Backend>> {
     Err(Error::Other(format!(
         "connect: ibis-rs was built without the `{backend}` feature; enable it in Cargo.toml: \
-         ibis-rs = {{ version = \"0.1\", features = [\"{backend}\"] }}"
+         ibis-rs = {{ version = \"0.2\", features = [\"{backend}\"] }}"
     )))
 }
 
