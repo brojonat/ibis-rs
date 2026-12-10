@@ -51,6 +51,40 @@ fn conjuncts<'e>(preds: impl IntoIterator<Item = &'e Expr>) -> Vec<&'e Expr> {
     out
 }
 
+/// Whether a predicate holds a subquery.
+fn has_subquery(e: &Expr) -> bool {
+    matches!(e, Expr::ScalarSubquery(_) | Expr::Exists(_) | Expr::InSubquery { .. } | Expr::InColumn { .. })
+        || e.children().iter().any(|c| has_subquery(c))
+}
+
+/// Whether a predicate's value depends on which rows it is computed over: it
+/// holds an aggregate or a window.
+fn reads_the_rows(e: &Expr) -> bool {
+    matches!(e, Expr::Agg { .. } | Expr::Analytic(..) | Expr::Window(..))
+        || e.children().iter().any(|c| reads_the_rows(c))
+}
+
+/// The arguments of the aggregates in `e` that are worth a column of their
+/// own: computed from the row alone, and more than a column or a literal.
+/// Each is given the name of its column.
+fn aggregated(e: &Expr, out: &mut Vec<(Expr, String)>) {
+    match e {
+        Expr::Window(..) => {}
+        Expr::Agg { arg: Some(arg), .. } => {
+            let plain = matches!(**arg, Expr::Column(_) | Expr::Literal(..));
+            if !plain
+                && !reads_the_rows(arg)
+                && !has_subquery(arg)
+                && !arg.is_unnest()
+                && !out.iter().any(|(e, _)| e == &**arg)
+            {
+                out.push(((**arg).clone(), format!("__a{}", out.len())));
+            }
+        }
+        _ => e.children().into_iter().for_each(|c| aggregated(c, out)),
+    }
+}
+
 /// `e` with each `unnest(arr)` replaced by a column that will hold the
 /// elements of `arr`; the columns are added to `lifted` with their arrays.
 fn lift_unnests(e: Expr, schema: &Schema, lifted: &mut Vec<(String, Expr, DataType)>) -> Result<Expr> {
@@ -113,7 +147,7 @@ struct Correlation {
 
 impl Planner<'_> {
     fn tx<'s>(&'s self, schema: &'s Schema, scopes: &'s [Scope]) -> Tx<'s> {
-        Tx { be: self.be, schema, scopes, col_prefix: "", subs: &[], lambda: None }
+        Tx { be: self.be, schema, scopes, col_prefix: "", subs: &[], lambda: None, hoisted: &[] }
     }
 
     pub(crate) fn rel(&self, rel: &Rel) -> Result<pl::LazyFrame> {
@@ -126,8 +160,19 @@ impl Planner<'_> {
             RelOp::Filter { input, predicates } => self.filter(input, predicates)?,
             RelOp::Aggregate { rollup: true, .. } => return unsupported("rollup"),
             RelOp::Aggregate { input, groups, metrics, .. } => {
-                let lf = self.rel(input)?;
-                let tx = self.tx(&input.schema, &[]);
+                let mut lf = self.rel(input)?;
+                // What the aggregates are taken of becomes columns first. An
+                // aggregate may read its argument more than once (a sum also
+                // counts, for the NULL a sum of nothing is), and Polars would
+                // work it out each time.
+                let mut hoisted = vec![];
+                metrics.iter().for_each(|(_, e)| aggregated(e, &mut hoisted));
+                if !hoisted.is_empty() {
+                    let tx = self.tx(&input.schema, &[]);
+                    let columns = hoisted.iter().map(|(e, name)| Ok(tx.expr(e)?.alias(name.as_str())));
+                    lf = lf.with_columns(columns.collect::<Result<Vec<_>>>()?);
+                }
+                let tx = Tx { hoisted: &hoisted, ..self.tx(&input.schema, &[]) };
                 let named = |cols: &[(String, Expr)]| {
                     cols.iter()
                         .map(|(n, e)| Ok(typed(tx.expr(e)?, &e.dtype(&input.schema)?).alias(n.as_str())))
@@ -136,7 +181,7 @@ impl Planner<'_> {
                 if groups.is_empty() {
                     lf.select(named(metrics)?)
                 } else {
-                    lf.group_by_stable(named(groups)?).agg(named(metrics)?)
+                    lf.group_by(named(groups)?).agg(named(metrics)?)
                 }
             }
             RelOp::Sort { input, keys } => {
@@ -220,22 +265,40 @@ impl Planner<'_> {
         };
         // `with_columns` broadcasts reductions to every row, which is what a
         // reduction in a projection means; temporary names keep new columns
-        // from shadowing the inputs other expressions still read.
+        // from shadowing the inputs other expressions still read. A column
+        // that is only passed on is read by its own name in the end: Polars
+        // moves a filter on it below this projection, which it does not for
+        // a column the projection made.
         let tx = self.tx(schema, &[]);
-        let tmp = exprs
-            .iter()
-            .enumerate()
-            .map(|(i, (_, e))| Ok(typed(tx.expr(e)?, &e.dtype(schema)?).alias(format!("__o{i}"))))
-            .collect::<Result<Vec<_>>>()?;
-        let out = exprs.iter().enumerate().map(|(i, (n, _))| pl::col(format!("__o{i}")).alias(n.as_str()));
+        let (mut tmp, mut out) = (vec![], vec![]);
+        for (i, (name, e)) in exprs.iter().enumerate() {
+            match e {
+                Expr::Column(c) => out.push(pl::col(c.as_str()).alias(name.as_str())),
+                _ => {
+                    tmp.push(typed(tx.expr(e)?, &e.dtype(schema)?).alias(format!("__o{i}")));
+                    out.push(pl::col(format!("__o{i}")).alias(name.as_str()));
+                }
+            }
+        }
         Ok(lf.with_columns(tmp).select(kept.chain(out).collect::<Vec<_>>()))
     }
 
     fn filter(&self, input: &Rel, predicates: &[Expr]) -> Result<pl::LazyFrame> {
         let mut lf = self.rel(input)?;
+        // The predicates that read a row and nothing else go first. A
+        // subquery is then matched against the rows they leave, and Polars
+        // pushes them down to the tables, which it cannot do from above the
+        // joins a subquery becomes. Not when a predicate holds an aggregate
+        // or a window: those are over the rows as they came.
+        let all = conjuncts(predicates);
+        let split = all.iter().any(|p| has_subquery(p)) && !all.iter().any(|p| reads_the_rows(p));
+        let (first, later): (Vec<&Expr>, Vec<&Expr>) =
+            if split { all.into_iter().partition(|p| !has_subquery(p)) } else { (vec![], all) };
+        let tx = self.tx(&input.schema, &[]);
+        lf = filtered(lf, first.into_iter().map(|p| tx.expr(p)).collect::<Result<Vec<_>>>()?);
         // EXISTS / NOT EXISTS become semi / anti joins
         let mut rest = vec![];
-        for p in conjuncts(predicates) {
+        for p in later {
             match p {
                 Expr::Exists(sub) => lf = self.exists(lf, input, sub, false)?,
                 Expr::Unary(UnaryOp::Not, inner) if matches!(&**inner, Expr::Exists(_)) => {
@@ -269,7 +332,7 @@ impl Planner<'_> {
                 }
             }
         }
-        let tx = Tx { be: self.be, schema: &input.schema, scopes: &[], col_prefix: "", subs: &subs, lambda: None };
+        let tx = Tx { subs: &subs, ..self.tx(&input.schema, &[]) };
         let preds = rest.iter().map(|p| tx.expr(p)).collect::<Result<Vec<_>>>()?;
         let lf = filtered(lf, preds);
         Ok(if subs.is_empty() { lf } else { lf.select(input.schema.names().map(pl::col).collect::<Vec<_>>()) })
@@ -294,6 +357,7 @@ impl Planner<'_> {
             col_prefix: inner_prefix,
             subs: &[],
             lambda: None,
+            hoisted: &[],
         };
         let mut c = Correlation { keys: vec![], local: vec![], residual: vec![] };
         for p in conjuncts(predicates) {

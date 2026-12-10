@@ -588,7 +588,7 @@ A backend whose container is not running is skipped with a note on stderr, so
 | `crates/ibis-hiveserver2` | HiveServer2 client (Thrift binary protocol written by hand, no dependencies): what Spark and Impala are reached over |
 | `crates/ibis-spark` | Spark SQL backend, over the Spark Thrift server (not the cluster master, not Spark Connect) |
 | `crates/ibis-impala` | Impala backend (no `FILTER`, `INTERSECT ALL` or `NTH_VALUE`; `OFFSET` needs an `ORDER BY`) |
-| `crates/ibis-conformance` | Rust side of the suite: `src/cases/<module>.rs`, `src/tpch.rs`, `src/tpcds/` (Ibis's TPC-DS queries), the runner, `tpch-bench` |
+| `crates/ibis-conformance` | Rust side of the suite: `src/cases/<module>.rs`, `src/tpch.rs`, `src/tpcds/` (Ibis's TPC-DS queries), the runner, `tpch-bench`, `polars-bench` |
 | `conformance/` | Python side: `cases/test_<module>.py` (the Ibis expressions), `gen_goldens.py`, `gen_tpcds.py` (the results of Ibis's TPC-DS queries), `check_ids.py`, `memtables.json`, `golden/` (parquet + `index.json`), `site.py` and `not_applicable.json` (the parity site) |
 | `compose.yaml`, `docker/` | one container per server backend (four for Impala: metastore, statestore, catalog, daemon) |
 | `.github/workflows/ci.yml` | lint, unit tests, one conformance run on every backend (DuckDB linked prebuilt) that gates the build and feeds the parity site, published to GitHub Pages from `main` |
@@ -614,6 +614,7 @@ A backend whose container is not running is skipped with a note on stderr, so
 | `mise run goldens-tpcds` | regenerate `conformance/golden/tpcds/` by running Ibis's own TPC-DS queries on Python Ibis (and the benchmark's SQL for the nine Ibis has not written) |
 | `mise run check-ids` | check every case id is a real Ibis pytest id |
 | `mise run bench` | TPC-H: Python Ibis vs ibis-rs, report in `logs/bench.md` (about 10 minutes) |
+| `mise run bench-polars` | TPC-H sf=1: ibis-polars vs Polars used directly, one JSON line per query in `logs/bench-polars.jsonl` (generates 310 MB of parquet the first time; about 5 GB of memory) |
 | `mise run dev` | rerun conformance on every file change, tee to `logs/dev.log` |
 
 The first build compiles DuckDB from source (10+ minutes) and Polars (about 5).
@@ -698,6 +699,27 @@ row counts agree. At sf=0.01, minimum of 3 runs, totals over the 22 queries:
 Execute time is mostly the engine's. Postgres is dominated by Q20 (24 s, no
 indexes on the tables); the SQLite gap comes from Q21 and Q4, where the two
 libraries emit different SQL.
+
+`mise run bench-polars` holds ibis-polars to Polars itself: Ibis's TPC-H
+queries at sf=1 on ibis-polars, and for seven of them the same query in Polars
+used directly, on the same frames in the same process. "As Ibis wrote it" is
+Ibis's query by hand in Polars (its join order, its decimal arithmetic);
+"as published" is the query in Polars's own benchmark
+(pola-rs/polars-benchmark), which joins the tables in an order chosen by hand.
+Polars runs joins in the order they are written, and so does ibis-polars.
+Seconds, minimum of 3 runs, 16 cores:
+
+| query | ibis-polars | Polars, as Ibis wrote it | Polars, as published |
+|---|---|---|---|
+| h01 | 0.607 | 0.557 | 0.380 (floats) |
+| h06 | 0.120 | | 0.120 |
+| h07 | 0.190 | 0.175 | 0.035 |
+| h09 | 0.468 | 0.468 | 0.111 |
+| h13 | 0.126 | | 0.122 |
+| h18 | 0.094 | | 0.101 |
+| h21 | 0.319 | 0.295 | 0.075 |
+
+All 22 take 2.6 s on ibis-polars (DuckDB: 0.55 s).
 
 ## Adding things
 

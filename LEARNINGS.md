@@ -1616,3 +1616,74 @@ Other things from the same batch:
 - A frame's columns need not be cut into chunks at the same rows (a scalar
   column is one chunk whatever the others are). The batches follow the
   chunks when they agree; when they do not, each column is made one chunk.
+
+## Polars runs the plan it is given
+
+Ibis's TPC-H queries at sf=1 took 9.7 s on ibis-polars and take 2.6 s. None
+of the time was in Polars doing something slowly; all of it was in the plan
+ibis-polars handed over. What was found, and how:
+
+- **Measure against Polars itself, in the same process.** `polars-bench`
+  runs the Ibis query through ibis-polars and the same query built with the
+  `polars` crate, on the frames the connection holds (`con.lazy(&table)`).
+  Print both optimized plans (`--plan`) and read them side by side: every
+  cause below was visible there before it was measured. To price one
+  suspect, add it to the hand-written query and time that (a null guard
+  around each sum took h01 from 0.55 s to 0.88).
+- **Compare with the same query, not only the published one.** Polars does
+  not reorder joins (`OptFlags` has no such pass); its published benchmark
+  queries are written in an order chosen by hand, and Ibis's are written for
+  engines that choose. h07, h09 and h21 written by hand in Polars in Ibis's
+  order take what ibis-polars takes, and four to five times what the
+  published queries take. A gap to the published query says nothing about
+  the translation until the join order is the same.
+- **The `cse` feature of the `polars` crate is not on by default** without
+  default features, and without it `with_comm_subplan_elim` and
+  `with_comm_subexpr_elim` are accepted and do nothing: the optimizer's
+  code for them is behind `#[cfg(feature = "cse")]`. A correlated `EXISTS`
+  with a second condition is planned as the outer rows joined with
+  themselves, so the outer side (three joins in h21) ran once per subquery.
+- **A `.cache()` written by hand stops predicate pushdown** below it. The
+  cache node Polars's own subplan elimination inserts does not: the
+  optimizer pushes the filters first and decides about the caches after
+  (`cse/cache_states.rs`). Let it place them.
+- **What predicate pushdown passes.** A `select` of renames
+  (`col(a).alias(b)`): yes. A column the projection computed, even by a
+  cast to the type it already has: no, and no filter that reads it. A row
+  index (`with_row_index`): no. So a projection now passes an unchanged
+  column on by its own name and gives temporary names only to what it
+  computes, and a filter's plain predicates are applied before the joins
+  its subqueries become. h08's filter on the part type sat above five
+  joins: 1.3 s, and 0.014 s below them.
+- **An expression written twice in an aggregation is computed twice**, with
+  `cse` on as well. `when(x.count() > 0).then(x.sum())` (the NULL a sum of
+  no rows is in SQL) evaluated the product in `x` once for the count and
+  once for the sum, over six million rows. The planner computes the
+  arguments of aggregates as columns first (`with_columns`), and the
+  aggregation reads the column.
+- **`group_by_stable` is not free**: keeping the groups in the order they
+  first appear cost h18 a third of its time (1.5 million groups), and
+  nothing in Ibis promises the order.
+- **`^.*a.*b.*$` is slower than `a.*b`** in the regex crate, by enough to
+  see on 1.5 million comments (h13). A LIKE pattern is anchored only where
+  it has no percent.
+- **A sum of decimals needs no cast first**: Polars sums a decimal column
+  to 38 digits. `x.cast(Decimal(38, s)).sum()` rewrote six million values
+  for nothing.
+- **Polars rounds a product of decimals to the scale of its operands**, a
+  row at a time: `Decimal(15, 2) * Decimal(15, 2)` is `Decimal(38, 2)`, and
+  `0.04 * 0.10` is `0.00`. DuckDB keeps four places. It was taken for
+  something ibis-polars's casts did, and a test written for "the sum is
+  rounded once, after adding" failed with and without them; a five-line
+  probe of the `polars` crate alone showed whose arithmetic it was. Probe
+  the engine before blaming the translation. (Polars's published q1 uses
+  `1.0 - l_discount`, which makes the arithmetic float.)
+- Not fixed, and known: each decimal result is cast back from Polars's 38
+  digits to the precision of its Ibis type, which checks every value; that
+  is the tenth h01 still takes over the same query by hand (TODO has it).
+  And h17 takes 0.080 s where it took 0.067; the plan looks the same, and
+  it was not looked into further.
+- A baseline run of the commit before: `git stash` the tracked changes,
+  build, run, `git stash pop`. The benchmark binary was untracked, so it
+  stayed. Toggling a feature of `polars` rebuilds Polars in release each
+  way (about four minutes at 8 jobs).

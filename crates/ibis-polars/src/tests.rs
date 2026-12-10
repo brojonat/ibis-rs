@@ -464,3 +464,98 @@ fn columns_cut_into_chunks_at_different_rows_come_out_whole() -> Result<()> {
     assert_eq!(batch_to_rows(&even[1])?, [[Value::Int(3), Value::Null, Value::Int(3)]]);
     Ok(())
 }
+
+#[test]
+fn a_filter_on_the_row_itself_goes_before_a_subquery_is_matched() -> Result<()> {
+    let frame = |columns: Vec<pl::Series>| {
+        pl::DataFrame::new(columns[0].len(), columns.into_iter().map(Into::into).collect()).unwrap()
+    };
+    let con = Polars::new();
+    con.register(
+        "orders",
+        frame(vec![
+            pl::Series::new("k".into(), [1i64, 1, 2, 3]),
+            pl::Series::new("s".into(), [10i64, 11, 20, 30]),
+            pl::Series::new("flag".into(), ["F", "O", "F", "F"]),
+        ]),
+    )?;
+    con.register(
+        "lines",
+        frame(vec![
+            pl::Series::new("k".into(), [1i64, 1, 2, 3, 3]),
+            pl::Series::new("s".into(), [10i64, 11, 20, 30, 31]),
+        ]),
+    )?;
+    let (orders, lines) = (con.table("orders")?, con.table("lines")?);
+    // an order that is flagged, and has a line of another supplier
+    let other = (lines.col("k").eq(orders.col("k")) & lines.col("s").ne(orders.col("s"))).any();
+    let expr = orders.filter([orders.col("flag").eq(lit("F")), other])?.select(["k", "s"])?.order_by(["k"])?;
+    assert_eq!(rows(&con, &expr)?, [[Value::Int(1), Value::Int(10)], [Value::Int(3), Value::Int(30)]]);
+    // The subquery is matched against numbered rows. With the filter under
+    // the numbering it is matched against the rows the filter leaves, and
+    // Polars can push the filter on down to the table.
+    let plan = con.compile(&expr)?;
+    let (numbering, filter) = (plan.find("ROW INDEX").unwrap(), plan.find("FILTER").unwrap());
+    assert!(numbering < filter, "the filter is above the numbering:\n{plan}");
+    Ok(())
+}
+
+#[test]
+fn what_an_aggregate_is_taken_of_is_computed_once() -> Result<()> {
+    let con = Polars::new();
+    let k = pl::Series::new("k".into(), ["a", "a", "b"]);
+    let x = pl::Series::new("x".into(), [Some(2i64), Some(3), None]);
+    let y = pl::Series::new("y".into(), [10i64, 10, 10]);
+    con.register("t", pl::DataFrame::new(3, vec![k.into(), x.into(), y.into()]).unwrap())?;
+    let t = con.table("t")?;
+    let product = t.col("x") * t.col("y");
+    let expr = t.group_by(["k"]).agg([product.clone().sum().name("total"), product.mean().name("mean")])?;
+    let expr = expr.order_by(["k"])?;
+    // a sum of no values is NULL, which takes a count beside the sum
+    let want =
+        [vec![Value::from("a"), Value::Int(50), Value::Float(25.0)], vec![Value::from("b"), Value::Null, Value::Null]];
+    assert_eq!(rows(&con, &expr)?, want);
+    // ... and the product is a column by then, not worked out for each of them
+    let plan = con.compile(&expr)?;
+    assert_eq!(plan.matches("col(\"y\")").count(), 1, "{plan}");
+    Ok(())
+}
+
+#[test]
+fn a_filter_on_a_column_a_projection_passes_on_reaches_the_table() -> Result<()> {
+    let (con, t) = orders()?;
+    // one column computed, one passed on as it is; then a filter on the second
+    let q = t.select([(t.col("amount") * lit(2)).name("double"), t.col("region")])?;
+    let q = q.filter([q.col("region").eq(lit("us"))])?;
+    assert_eq!(rows(&con, &q)?, [[Value::Int(400), Value::from("us")], [Value::Int(600), Value::from("us")]]);
+    // Polars moves a filter below a projection when the column it reads is
+    // one the projection leaves alone: not one it made, even by a cast.
+    let plan = con.lazy(&q)?.describe_optimized_plan().unwrap();
+    let (computed, filter) = (plan.find("WITH_COLUMNS").unwrap(), plan.find("FILTER").unwrap());
+    assert!(computed < filter, "the filter is above the projection:\n{plan}");
+    Ok(())
+}
+
+#[test]
+fn a_like_pattern_is_anchored_only_where_it_does_not_start_or_end_with_a_percent() -> Result<()> {
+    let con = Polars::new();
+    let words =
+        ["special requests", "a special\nlist of requests here", "requests, special", "special", "xspecial requests"];
+    con.register("t", pl::DataFrame::new(5, vec![pl::Series::new("s".into(), words).into()]).unwrap())?;
+    let t = con.table("t")?;
+    let matching = |pattern: &str| -> Result<Vec<Value>> {
+        let q = t.filter([t.col("s").like(pattern)])?;
+        Ok(rows(&con, &q)?.into_iter().map(|mut r| r.remove(0)).collect())
+    };
+    let strs = |v: &[&str]| v.iter().map(|s| Value::from(*s)).collect::<Vec<_>>();
+    assert_eq!(matching("%special%requests%")?, strs(&[words[0], words[1], words[4]]));
+    assert_eq!(matching("special%requests")?, strs(&[words[0]]));
+    assert_eq!(matching("special%")?, strs(&[words[0], words[3]]));
+    assert_eq!(matching("%special")?, strs(&[words[2], words[3]]));
+    assert_eq!(matching("%")?, strs(&words));
+    // A percent at an end means anything may stand there, which a search
+    // for the rest says by itself; `^.*` before it makes the search slower.
+    let plan = con.compile(&t.filter([t.col("s").like("%special%requests%")])?)?;
+    assert!(plan.contains("\"(?s)special.*requests\""), "{plan}");
+    Ok(())
+}

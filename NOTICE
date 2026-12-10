@@ -26,5 +26,15 @@ These files were modified from the Ibis originals: the Python cases were
 reduced to the expression each test checks, and the Rust files are ports of
 them to the ibis-rs API. Each file carries a notice to that effect.
 
+It also contains queries adapted from the Polars TPC-H benchmark
+(https://github.com/pola-rs/polars-benchmark), licensed under the Apache
+License, Version 2.0:
+
+  crates/ibis-conformance/src/bin/polars-bench.rs
+      the functions marked queries/polars/qN.py, adapted from those files
+
+They were modified from the originals: ported from Python to Rust. The file
+carries a notice to that effect.
+
 ibis-rs is an independent project. It is not affiliated with or endorsed by the
-Ibis project.
+Ibis project or by Polars.

@@ -29,6 +29,9 @@ pub(crate) struct Tx<'a> {
     pub subs: &'a [(u64, String)],
     /// Inside a lambda: the names of its element and index parameters.
     pub lambda: Option<(&'a str, Option<&'a str>)>,
+    /// What aggregates are taken of, where the frame already holds it as a
+    /// column: the expression, and the column.
+    pub hoisted: &'a [(Expr, String)],
 }
 
 fn f64_of(e: pl::Expr) -> pl::Expr {
@@ -79,10 +82,18 @@ pub(crate) fn literal(v: &Value, t: &DataType) -> Result<pl::Expr> {
     Ok(if *t == DataType::Null { e } else { e.cast(to_pl(t)) })
 }
 
-/// A SQL LIKE pattern as an anchored regex.
+/// A SQL LIKE pattern as a regex to search with. It is anchored at an end
+/// where the pattern does not have a percent: `%a%b%` is a search for
+/// `a.*b` anywhere, and `^.*a.*b.*$` says the same more slowly.
 fn like_regex(pattern: &str, case_insensitive: bool) -> String {
-    let mut re = String::from(if case_insensitive { "(?is)^" } else { "(?s)^" });
-    for ch in pattern.chars() {
+    let mut re = String::from(if case_insensitive { "(?is)" } else { "(?s)" });
+    let open_start = pattern.starts_with('%');
+    let open_end = pattern.ends_with('%');
+    let inner = pattern.trim_matches('%');
+    if !open_start {
+        re.push('^');
+    }
+    for ch in inner.chars() {
         match ch {
             '%' => re.push_str(".*"),
             '_' => re.push('.'),
@@ -93,7 +104,10 @@ fn like_regex(pattern: &str, case_insensitive: bool) -> String {
             c => re.push(c),
         }
     }
-    re.push('$');
+    // (a pattern of percents alone is open at both ends)
+    if !open_end {
+        re.push('$');
+    }
     re
 }
 
@@ -660,7 +674,10 @@ impl Tx<'_> {
         };
         let x = match arg {
             Some(a) => {
-                let x = self.expr(a)?;
+                let x = match self.hoisted.iter().find(|(e, _)| e == a) {
+                    Some((_, column)) => pl::col(column.as_str()),
+                    None => self.expr(a)?,
+                };
                 // sums and means of booleans count the trues
                 let x = if self.dtype(a)? == DataType::Boolean && matches!(func, AggFunc::Sum | AggFunc::Mean) {
                     x.cast(pl::DataType::Int64)
@@ -685,7 +702,13 @@ impl Tx<'_> {
             Count => x.count(),
             CountDistinct => x.drop_nulls().n_unique(),
             Grouping => return unsupported("grouping (there is no rollup)"),
-            Sum => some(&x, x.clone().cast(t.clone()).sum()),
+            // Widened before they are summed, so the sum does not overflow
+            // the narrower type; but for decimals, which Polars sums to 38
+            // digits by itself.
+            Sum => match arg.map(|a| self.dtype(a)).transpose()? {
+                Some(DataType::Decimal { .. }) => some(&x, x.clone().sum().cast(t.clone())),
+                _ => some(&x, x.clone().cast(t.clone()).sum()),
+            },
             Mean => match (arg.map(|a| self.dtype(a)).transpose()?, self.dtype(e)?) {
                 // Of decimals, the mean is a decimal too. It is computed
                 // from their sum, which is exact, in units of the last

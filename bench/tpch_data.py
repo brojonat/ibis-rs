@@ -11,7 +11,10 @@ Writes ci/tpch/sf<SF>/:
 and, if IBIS_TESTING_POSTGRES_URL is set, database tpch_sf<SF> on that server.
 Each of the three is left alone if it is already there.
 
-Usage: tpch_data.py [SF]   (default 0.01)
+With --parquet, the parquet files and nothing else: what polars-bench reads,
+at a scale factor the other databases would take long to load.
+
+Usage: tpch_data.py [SF] [--parquet]   (default 0.01)
 """
 
 from __future__ import annotations
@@ -32,9 +35,20 @@ def tag(sf: str) -> str:
     return "sf" + sf.replace(".", "_")
 
 
-def main(sf: str) -> None:
+def main(sf: str, parquet_only: bool = False) -> None:
     out = ROOT / "ci" / "tpch" / tag(sf)
     out.mkdir(parents=True, exist_ok=True)
+    if parquet_only:
+        if not (out / "lineitem.parquet").exists():
+            # a database on disk, so dbgen spills to it rather than grow in memory
+            scratch = out / "dbgen.duckdb"
+            scratch.unlink(missing_ok=True)
+            con = duckdb.connect(str(scratch))
+            con.execute("SET memory_limit='3GB'")
+            dbgen(con, out, sf)
+            con.close()
+            scratch.unlink()
+        return
     duck, sqlite = out / "tpch.duckdb", out / "tpch.sqlite"
     url, db = os.environ.get("IBIS_TESTING_POSTGRES_URL"), f"tpch_{tag(sf)}"
     postgres = bool(url) and not postgres_loaded(url, db)
@@ -47,12 +61,7 @@ def main(sf: str) -> None:
             for t in TABLES:
                 con.execute(f"CREATE OR REPLACE TABLE {t} AS FROM '{out / t}.parquet'")
         else:
-            print(f"dbgen sf={sf}", file=sys.stderr)
-            con.install_extension("tpch")
-            con.load_extension("tpch")
-            con.execute(f"CALL dbgen(sf={float(sf)})")
-            for t in TABLES:
-                con.execute(f"COPY {t} TO '{out / t}.parquet' (FORMAT parquet)")
+            dbgen(con, out, sf)
     if not sqlite.exists():
         tmp = sqlite.with_suffix(".tmp")
         tmp.unlink(missing_ok=True)
@@ -65,6 +74,16 @@ def main(sf: str) -> None:
             con.execute(f"DROP TABLE IF EXISTS pg.{t}")
             con.execute(f"CREATE TABLE pg.{t} AS FROM {t}")
         con.execute("DETACH pg")
+
+
+def dbgen(con: duckdb.DuckDBPyConnection, out: Path, sf: str) -> None:
+    """Generate the tables in `con` and write each to `out` as parquet."""
+    print(f"dbgen sf={sf}", file=sys.stderr)
+    con.install_extension("tpch")
+    con.load_extension("tpch")
+    con.execute(f"CALL dbgen(sf={float(sf)})")
+    for t in TABLES:
+        con.execute(f"COPY {t} TO '{out / t}.parquet' (FORMAT parquet)")
 
 
 def postgres_loaded(url: str, db: str) -> bool:
@@ -106,4 +125,5 @@ def load_sqlite(con: duckdb.DuckDBPyConnection, sqlite: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "0.01")
+    args = [a for a in sys.argv[1:] if a != "--parquet"]
+    main(args[0] if args else "0.01", parquet_only="--parquet" in sys.argv[1:])

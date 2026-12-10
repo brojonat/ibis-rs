@@ -100,6 +100,16 @@ run = [
   "python3 bench/compare.py logs/bench-python.jsonl logs/bench-rust.jsonl | tee logs/bench.md",
 ]
 
+[tasks.bench-polars]
+description = "TPC-H sf=1: ibis-polars vs Polars used directly (release) -> logs/bench-polars.jsonl"
+run = [
+  "mkdir -p logs",
+  "uv run -q bench/tpch_data.py 1 --parquet",
+  "cargo build --quiet --release $CARGO_FLAGS --bin polars-bench",
+  # (the tables are held in memory: about 5 GB at sf=1, capped so a mistake cannot take the machine)
+  "(ulimit -v 12000000; target/release/polars-bench) | tee logs/bench-polars.jsonl",
+]
+
 [tasks.check-ids]
 description = "Check every conformance case id is a real Ibis pytest id (collects Ibis's tests)"
 run = "uv run -q conformance/check_ids.py"
