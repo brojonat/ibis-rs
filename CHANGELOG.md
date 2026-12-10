@@ -4,7 +4,14 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Changed
+- ibis-polars: Arrow data goes into a table and a result comes out as Arrow, a column at a time, where every cell was made a `Value` and built again. A column crosses between arrow-rs and Polars's own Arrow arrays (`polars-arrow`) as an Arrow IPC stream, written by the one library and read by the other: one copy of its buffers and no `unsafe` (the crate now has `#![forbid(unsafe_code)]`). On rows shaped like TPC-H lineitem (16 columns, release build): `execute` of 1M rows 3.77 s -> 0.13 s and `create_table` 0.86 s -> 0.15 s; of 6M rows 22.5 s -> 0.75 s and 5.4 s -> 1.4 s, with the peak memory of the two together 9.4 GB -> 4.4 GB. The Ibis conformance run is as it was (1,488 pass, 105 expected failures).
+- ibis-polars: `execute` and `ibis_polars::to_arrow` return a batch to each chunk of the Polars frame, where they returned one batch. An empty result is still one batch of no rows.
+- ibis-polars: what still goes a value at a time: intervals, columns of the NULL type, decimals of more than 38 digits, a decimal result whose Polars column is of another scale than its Ibis type or is not a decimal (it is rounded as Ibis rounds), timestamps finer than a microsecond or in a zone Polars does not know, and Arrow data whose types are not the table's.
+- ibis-polars depends on `polars-arrow` (the one Polars brings, with its `io_ipc` feature), `arrow-ipc`, `arrow-cast`, `arrow-buffer` and `arrow-schema`: 19 more crates in a build with Polars (166 -> 185), none of them C.
+
 ### Fixed
+- ibis-polars: a decimal of more digits than a float holds (15 to 17) lost its last ones on the way into a table and on the way out of a result, because it travelled as a float. `12345678901234567890.12` came back as `12345678901234567000.00`; it is exact both ways.
 - `ibis-rs`: the crate docs and the error for a backend that was not compiled in named version `0.1` in the `Cargo.toml` line they suggest; they say `0.2`. (0.2.0 as published still says `0.1`.)
 - `Cargo.lock`: `pin-project-lite` 0.2.17, which was yanked from crates.io, is replaced by 0.2.19. (The lockfile is the workspace's own: the published crates do not carry it.)
 

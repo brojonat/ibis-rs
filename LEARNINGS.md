@@ -1563,3 +1563,56 @@ Other things from the same batch:
   (`bundled-duckdb`), so `cargo build -p ibis-conformance` is that
   compile even though the workspace's `ibis-duckdb` entry has
   `default-features = false`.
+
+## Polars and arrow-rs: two Arrows, and the way between them
+
+- ibis-polars made a `Value` of every cell in both directions (Arrow ->
+  `Value` -> `Series` for a table, `AnyValue` -> `Value` -> rows -> builders
+  for a result), because Polars's arrays (`polars-arrow`) and arrow-rs's are
+  different Rust types and the row helpers were already there for SQLite
+  and Postgres. A million rows of sixteen columns took 3.8 s to come out,
+  and a wide decimal lost its last digits on the way (it travelled as a
+  float). Nothing in Polars asks for this: its memory is Arrow.
+- `polars-arrow` 0.55 has no conversion to arrow-rs (no feature for one in
+  its `Cargo.toml`). The C Data Interface is there on both
+  sides, and exporting is safe on both, but importing is `unsafe` on both
+  (`arrow_array::ffi::from_ffi`, `polars_arrow::ffi::import_array_from_c`),
+  and the two `#[repr(C)]` structs are different types, so there is a
+  transmute or a pointer cast in between as well. The user ruled `unsafe`
+  out.
+- The safe way is an Arrow IPC stream, written by one library and read by
+  the other: `arrow_ipc::writer::StreamWriter` to
+  `polars_arrow::io::ipc::read::StreamReader`, and
+  `polars_arrow::io::ipc::write::StreamWriter` to
+  `arrow_ipc::reader::StreamDecoder`. One copy of the buffers; the decoder
+  reads from a `Buffer` made of the `Vec<u8>` without another. It is about
+  thirty times faster than the values were on the way out and six times on
+  the way in, and nothing has to be written per type.
+- `polars-arrow` needs its `io_ipc` feature, which `polars` does not turn on
+  without `ipc` or `ipc_streaming`, and those bring `io_ipc_compression`
+  (lz4 and zstd, C code). So ibis-polars depends on `polars-arrow` itself,
+  at Polars's version, for that one feature.
+- Polars reads Arrow into its own types by itself (`Series::try_from((&field,
+  chunks))`: strings to views, a map to a list of entry structs, a time to
+  nanoseconds), and writes them at `CompatLevel::oldest()` as `LargeUtf8`,
+  `LargeBinary` and `LargeList`. On the arrow-rs side `arrow-cast` narrows
+  the strings; a list, a struct and a map are put together from their parts
+  with the safe constructors, since `arrow-cast` has no list-to-map.
+- Three casts that look right and are not, on the way out (each tried,
+  arrow-cast 60.1): a timestamp without a zone cast to one with a zone is
+  read as that zone's clock, so the instant moves (0 became -18,000 s at
+  `+05:00`), and a named zone is an error unless arrow-array has its
+  `chrono-tz` feature; set the zone with `with_timezone_opt` instead, the
+  values being instants either way. A decimal cast to a smaller scale
+  rounds a half away from zero (0.125 -> 0.13), where Ibis's results round
+  the shortest decimal of the float to the even digit; so only a column
+  already at its type's scale crosses, and its precision is set with
+  `with_precision_and_scale`. And `cast` with the default options turns a
+  value that does not fit into a NULL (300 as int8); `safe: false` makes
+  it an error.
+- To know that two paths agree, force the old one: with `crosses` returning
+  false every column goes a value at a time, and the test of every type
+  passed both ways, as did all but the two tests of the wide decimal.
+- A frame's columns need not be cut into chunks at the same rows (a scalar
+  column is one chunk whatever the others are). The batches follow the
+  chunks when they agree; when they do not, each column is made one chunk.

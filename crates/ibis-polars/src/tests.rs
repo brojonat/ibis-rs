@@ -322,3 +322,145 @@ fn a_result_is_cut_into_batches_of_a_size() -> Result<()> {
     assert!(con.execute_chunked(&t, 0).is_err());
     Ok(())
 }
+
+/// 22 significant digits, where a float holds 15 to 17.
+const WIDE: i128 = 1_234_567_890_123_456_789_012;
+
+#[test]
+fn a_decimal_wider_than_a_float_comes_out_exact() -> Result<()> {
+    let text = pl::Series::new("d".into(), ["12345678901234567890.12"]);
+    let d = text.cast(&pl::DataType::Decimal(38, 2)).unwrap();
+    let con = Polars::new();
+    con.register("wide", pl::DataFrame::new(1, vec![d.into()]).unwrap())?;
+    let batch = &con.execute(&con.table("wide")?)?[0];
+    let got = batch.column(0).as_any().downcast_ref::<arrow_array::Decimal128Array>().unwrap();
+    assert_eq!((got.value(0), got.precision(), got.scale()), (WIDE, 38, 2));
+    Ok(())
+}
+
+#[test]
+fn a_decimal_wider_than_a_float_goes_in_exact() -> Result<()> {
+    let d = arrow_array::Decimal128Array::from(vec![Some(WIDE), None]).with_precision_and_scale(38, 2)?;
+    let batch = arrow_array::RecordBatch::try_from_iter([("d", std::sync::Arc::new(d) as arrow_array::ArrayRef)])?;
+    let con = Polars::new();
+    con.create_table("wide", &[batch])?;
+    let df = con.lazy(&con.table("wide")?)?.collect().unwrap();
+    let text = df.column("d").unwrap().cast(&pl::DataType::String).unwrap();
+    let text = text.str().unwrap();
+    assert_eq!((text.get(0), text.get(1)), (Some("12345678901234567890.12"), None));
+    Ok(())
+}
+
+#[test]
+fn a_table_of_several_batches_and_chunks_reads_back_in_order() -> Result<()> {
+    let schema = Schema::new(vec![Field::new("id", DataType::Int64), Field::new("s", DataType::String)]);
+    let batch = |from: i64| {
+        let row = |i: i64| vec![Value::Int(i), if i % 3 == 0 { Value::Null } else { Value::from(format!("s{i}")) }];
+        rows_to_batch(&schema, &(from..from + 4).map(row).collect::<Vec<_>>())
+    };
+    let con = Polars::new();
+    con.create_table("t", &[batch(0)?, batch(4)?])?;
+    // a second chunk in the frame, and so in the result
+    con.insert("t", &[batch(8)?], false)?;
+    let got = rows(&con, &con.table("t")?)?;
+    assert_eq!(got.len(), 12);
+    assert_eq!(got[3], [Value::Int(3), Value::Null]);
+    assert_eq!(got[10], [Value::Int(10), Value::from("s10")]);
+    Ok(())
+}
+
+#[test]
+fn a_column_of_every_type_reads_back_as_it_went_in() -> Result<()> {
+    let utc = DataType::Timestamp { tz: Some("UTC".into()), scale: 6 };
+    let naive = DataType::Timestamp { tz: None, scale: 6 };
+    let money = DataType::Decimal { precision: 10, scale: 2 };
+    let pair = DataType::Struct(vec![("d".into(), money.clone()), ("xs".into(), DataType::array(DataType::Int32))]);
+    let of = |d: f64, xs: &[i64]| {
+        Value::Struct(vec![
+            ("d".into(), d.into()),
+            ("xs".into(), Value::Array(xs.iter().map(|x| (*x).into()).collect())),
+        ])
+    };
+    let texts = |v: &[&str]| Value::Array(v.iter().map(|s| Value::from(*s)).collect());
+    // a type, then a value of it in each row; the last row is all NULLs
+    let columns: Vec<(DataType, Value, Value)> = vec![
+        (DataType::Boolean, Value::Bool(true), Value::Bool(false)),
+        (DataType::Int8, Value::Int(-8), Value::Int(8)),
+        (DataType::Int16, Value::Int(-16), Value::Int(16)),
+        (DataType::Int32, Value::Int(-32), Value::Int(32)),
+        (DataType::Int64, Value::Int(i64::MIN), Value::Int(i64::MAX)),
+        (DataType::UInt8, Value::Int(0), Value::Int(255)),
+        (DataType::UInt16, Value::Int(0), Value::Int(65_535)),
+        (DataType::UInt32, Value::Int(0), Value::Int(4_294_967_295)),
+        (DataType::UInt64, Value::Int(0), Value::Int(i64::MAX)),
+        (DataType::Float32, Value::Float(0.5), Value::Float(-1.25)),
+        (DataType::Float64, Value::Float(0.1), Value::Float(f64::MAX)),
+        (money.clone(), Value::Float(12.34), Value::Float(-0.01)),
+        (DataType::String, "".into(), "naïve".into()),
+        (DataType::Uuid, "0f0e0d0c-0b0a-0908-0706-050403020100".into(), "00000000-0000-0000-0000-000000000000".into()),
+        (DataType::Binary, Value::Binary(vec![0, 255]), Value::Binary(vec![])),
+        (DataType::Date, Value::Date(-1), Value::Date(20_000)),
+        (DataType::Time, Value::Time(1), Value::Time(86_399_999_999)),
+        (naive.clone(), Value::Timestamp(-1), Value::Timestamp(1_700_000_000_123_456)),
+        (utc.clone(), Value::Timestamp(-1), Value::Timestamp(1_700_000_000_123_456)),
+        (DataType::array(utc), Value::Array(vec![Value::Timestamp(1), Value::Null]), Value::Array(vec![])),
+        (
+            DataType::array(DataType::array(DataType::String)),
+            Value::Array(vec![texts(&["a", "b"]), texts(&[])]),
+            Value::Array(vec![]),
+        ),
+        (pair.clone(), of(1.5, &[1, 2]), of(-2.25, &[])),
+        (
+            DataType::Map(Box::new(DataType::String), Box::new(pair)),
+            Value::Map(vec![("k".into(), of(0.25, &[3]))]),
+            Value::Map(vec![]),
+        ),
+        // the two that do not cross as Arrow
+        (DataType::Interval(ibis_core::IntervalUnit::Hour), Value::Int(3), Value::Int(-3)),
+        (DataType::Null, Value::Null, Value::Null),
+    ];
+    let fields = columns.iter().enumerate().map(|(i, (t, ..))| Field::new(format!("c{i}"), t.clone()));
+    let schema = Schema::new(fields.collect());
+    let rows = vec![
+        columns.iter().map(|(_, a, _)| a.clone()).collect(),
+        columns.iter().map(|(_, _, b)| b.clone()).collect(),
+        vec![Value::Null; columns.len()],
+    ];
+    let went_in = rows_to_batch(&schema, &rows)?;
+    let con = Polars::new();
+    con.create_table("every", std::slice::from_ref(&went_in))?;
+    let came_out = con.execute(&con.table("every")?)?;
+    assert_eq!(came_out, [went_in]);
+    Ok(())
+}
+
+#[test]
+fn columns_cut_into_chunks_at_different_rows_come_out_whole() -> Result<()> {
+    let two_chunks = |name: &str| {
+        let mut s = pl::Series::new(name.into(), [1i64, 2]);
+        s.append(&pl::Series::new(name.into(), [3i64])).unwrap();
+        s
+    };
+    let text = pl::Series::new("b".into(), ["x", "y", "z"]);
+    // a column of no type does not cross as Arrow: it is built whole, and cut where the others are
+    let nulls = pl::Series::new_null("n".into(), 3);
+    let con = Polars::new();
+    con.register(
+        "uneven",
+        pl::DataFrame::new(3, vec![two_chunks("a").into(), text.into(), nulls.clone().into()]).unwrap(),
+    )?;
+    con.register(
+        "even",
+        pl::DataFrame::new(3, vec![two_chunks("a").into(), nulls.into(), two_chunks("c").into()]).unwrap(),
+    )?;
+
+    let uneven = con.execute(&con.table("uneven")?)?;
+    assert_eq!(uneven.iter().map(|batch| batch.num_rows()).collect::<Vec<_>>(), [3]);
+    let got = batch_to_rows(&uneven[0])?;
+    assert_eq!(got[2], [Value::Int(3), Value::from("z"), Value::Null]);
+
+    let even = con.execute(&con.table("even")?)?;
+    assert_eq!(even.iter().map(|batch| batch.num_rows()).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(batch_to_rows(&even[1])?, [[Value::Int(3), Value::Null, Value::Int(3)]]);
+    Ok(())
+}

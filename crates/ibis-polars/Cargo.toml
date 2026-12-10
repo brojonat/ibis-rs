@@ -12,4 +12,9 @@ categories.workspace = true
 [dependencies]
 ibis-core.workspace = true
 arrow-array.workspace = true
+arrow-buffer.workspace = true
+arrow-schema.workspace = true
+arrow-ipc.workspace = true
+arrow-cast.workspace = true
 polars.workspace = true
+polars-arrow.workspace = true

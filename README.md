@@ -258,7 +258,8 @@ con.create_table("stones", &ibis_polars::to_arrow(lazy_frame)?)?;       // ... o
 - Ibis keeps a memtable registered on the connection until Python collects
   it. ibis-rs has no such moment, so nothing outlives the query, and a view
   over a memtable is refused (`create_table_from` makes a table of it).
-- `ibis_polars::memtable` and `to_arrow` collect a lazy frame when called.
+- `ibis_polars::memtable` and `to_arrow` collect a lazy frame when called;
+  `to_arrow` gives a batch to each chunk of the frame.
   `ibis_polars::polars` is the Polars the crate is built with, to make the
   frames with.
 - `Table::from_rows` reads integers as int64 and gives a column the type its

@@ -2207,8 +2207,13 @@ name = "ibis-polars"
 version = "0.2.0"
 dependencies = [
  "arrow-array 60.1.0",
+ "arrow-buffer 60.1.0",
+ "arrow-cast 60.1.0",
+ "arrow-ipc 60.1.0",
+ "arrow-schema 60.1.0",
  "ibis-core",
  "polars",
+ "polars-arrow",
 ]
 
 [[package]]

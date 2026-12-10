@@ -5,6 +5,11 @@
 //! process. Tables live in memory, registered from Arrow batches
 //! (`create_table`) or from a Polars `DataFrame` ([`Polars::register`]).
 //!
+//! Arrow data goes in and a result comes out as Arrow, with no value built
+//! for a cell: a column crosses between arrow-rs and Polars's own Arrow
+//! arrays as an Arrow IPC stream (see `arrow.rs`). A result is a batch to
+//! each chunk of the Polars frame.
+//!
 //! Each op is translated to mean what Ibis means by it, with casts to the
 //! Ibis output type where Polars would infer something else (Polars keeps
 //! `int32 + int32` in `int32`; Ibis widens to `int64`).
@@ -25,6 +30,9 @@
 //! subqueries outside a filter, and `map`/`filter` on an array with a function
 //! that reads a column. Those return [`ibis_core::Error::Unsupported`].
 
+#![forbid(unsafe_code)]
+
+mod arrow;
 mod expr;
 mod nested;
 mod plan;
@@ -35,7 +43,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use arrow_array::RecordBatch;
-use ibis_core::convert::{array_value, conform_to, rows_to_batch};
+use ibis_core::convert::conform_to;
 use ibis_core::{Backend, CreateOptions, DataType, Error, Field, Rel, Result, Schema, Table, Value};
 /// The Polars this crate is built with, for the frames given to
 /// [`Polars::register`], [`memtable`] and [`to_arrow`].
@@ -225,30 +233,6 @@ pub(crate) fn series(name: &str, dtype: &DataType, vals: &[Value]) -> Result<pl:
     s.cast(&to_pl(dtype)).map_err(pl_err)
 }
 
-/// A frame with the columns of `schema` from Arrow data shaped like it.
-fn frame(schema: &Schema, data: &[RecordBatch]) -> Result<pl::DataFrame> {
-    let height: usize = data.iter().map(RecordBatch::num_rows).sum();
-    // A column at a time: the values of a whole table held at once, as rows,
-    // are many times the table (a million rows of twenty columns took
-    // gigabytes).
-    let cols = schema
-        .fields
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            let mut vals: Vec<Value> = Vec::with_capacity(height);
-            for batch in data {
-                let column = batch.column(i);
-                for row in 0..column.len() {
-                    vals.push(array_value(column.as_ref(), row)?);
-                }
-            }
-            Ok(series(&f.name, &f.dtype, &vals)?.into())
-        })
-        .collect::<Result<Vec<pl::Column>>>()?;
-    pl::DataFrame::new(height, cols).map_err(pl_err)
-}
-
 /// A Polars value as the Ibis value of type `t`.
 pub(crate) fn value(av: pl::AnyValue, t: &DataType) -> Result<Value> {
     use pl::AnyValue as A;
@@ -379,12 +363,11 @@ fn frame_schema(df: &pl::DataFrame) -> Result<Schema> {
     Ok(Schema::new(df.columns().iter().map(field).collect::<Result<Vec<_>>>()?))
 }
 
-/// The rows of a Polars `DataFrame` or `LazyFrame` as Arrow data: what
-/// `create_table` and `insert` take, on any backend.
+/// A Polars `DataFrame` or `LazyFrame` as Arrow data, a batch to each chunk
+/// of the frame: what `create_table` and `insert` take, on any backend.
 pub fn to_arrow(frame: impl pl::IntoLazy) -> Result<Vec<RecordBatch>> {
     let df = frame.lazy().collect().map_err(pl_err)?;
-    let schema = frame_schema(&df)?;
-    Ok(vec![rows_to_batch(&schema, &frame_rows(&df, &schema)?)?])
+    arrow::batches(&df, &frame_schema(&df)?)
 }
 
 /// A Polars `DataFrame` or `LazyFrame` as a table in memory (Ibis
@@ -392,6 +375,18 @@ pub fn to_arrow(frame: impl pl::IntoLazy) -> Result<Vec<RecordBatch>> {
 /// frame is collected here.
 pub fn memtable(frame: impl pl::IntoLazy) -> Result<Table> {
     ibis_core::memtable(to_arrow(frame)?)
+}
+
+/// The values of a column, as values of the Ibis type `t`.
+pub(crate) fn column_values(c: &pl::Column, t: &DataType) -> Result<Vec<Value>> {
+    // decimals travel as floats, like every other backend's rows
+    let target = match t {
+        DataType::Decimal { .. } => pl::DataType::Float64,
+        DataType::Null => c.dtype().clone(),
+        t => to_pl(t),
+    };
+    let s = c.as_materialized_series().cast(&target).map_err(pl_err)?;
+    s.iter().map(|av| value(av, t)).collect()
 }
 
 /// The rows of a frame, as values of `schema`'s types.
@@ -403,17 +398,8 @@ fn frame_rows(df: &pl::DataFrame, schema: &Schema) -> Result<Vec<Vec<Value>>> {
             schema.len()
         )));
     }
-    let mut cols: Vec<Vec<Value>> = Vec::with_capacity(schema.len());
-    for (c, f) in df.columns().iter().zip(&schema.fields) {
-        // decimals travel as floats, like every other backend's rows
-        let target = match &f.dtype {
-            DataType::Decimal { .. } => pl::DataType::Float64,
-            DataType::Null => c.dtype().clone(),
-            t => to_pl(t),
-        };
-        let s = c.as_materialized_series().cast(&target).map_err(pl_err)?;
-        cols.push(s.iter().map(|av| value(av, &f.dtype)).collect::<Result<_>>()?);
-    }
+    let cols: Vec<Vec<Value>> =
+        df.columns().iter().zip(&schema.fields).map(|(c, f)| column_values(c, &f.dtype)).collect::<Result<_>>()?;
     Ok((0..df.height()).map(|i| cols.iter().map(|c| c[i].clone()).collect()).collect())
 }
 
@@ -434,8 +420,7 @@ impl Backend for Polars {
 
     fn execute(&self, table: &Table) -> Result<Vec<RecordBatch>> {
         table.check_collisions()?;
-        let rows = self.rows(self.lazy(table)?, table.schema())?;
-        Ok(vec![rows_to_batch(table.schema(), &rows)?])
+        arrow::batches(&self.lazy(table)?.collect().map_err(pl_err)?, table.schema())
     }
 
     fn table(&self, name: &str) -> Result<Table> {
@@ -466,7 +451,7 @@ impl Backend for Polars {
                 *scale = DataType::TIMESTAMP_SCALE;
             }
         }
-        let df = frame(&schema, &conform_to(data, &schema)?)?;
+        let df = arrow::frame(&schema, &conform_to(data, &schema)?)?;
         let mut tables = self.tables.lock().unwrap();
         if !options.overwrite && tables.contains_key(name) {
             return Err(Error::Invalid(format!("polars: the table {name:?} already exists")));
@@ -496,7 +481,7 @@ impl Backend for Polars {
         let Some((df, schema)) = tables.get_mut(name) else {
             return Err(Error::Invalid(format!("polars: no table named {name:?}")));
         };
-        let new = frame(schema, &conform_to(data, schema)?)?;
+        let new = arrow::frame(schema, &conform_to(data, schema)?)?;
         *df = if overwrite { new } else { df.vstack(&new).map_err(pl_err)? };
         Ok(())
     }
